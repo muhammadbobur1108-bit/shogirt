@@ -109,7 +109,8 @@ export default function LoginView({
         u.username.toLowerCase() === trimmedLogin || 
         u.phone.replace(/\D/g, '') === trimmedLogin.replace(/\D/g, '') ||
         u.fullName.toLowerCase().includes(trimmedLogin) ||
-        (trimmedLogin === 'muhammadbobur1108@gmail.com' && u.username === 'muhammadbobur') ||
+        (u.email && u.email.toLowerCase() === trimmedLogin) ||
+        ((trimmedLogin === 'muhammadbobur1108@gmail.com' || trimmedLogin === 'officeteambe@gmail.com') && u.username === 'muhammadbobur') ||
         (trimmedLogin === 'admin' && (u.username === 'super_admin' || u.username === 'muhammadbobur'))
       );
 

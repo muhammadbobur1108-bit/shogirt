@@ -29,6 +29,10 @@ import HomeView from './components/HomeView';
 import OrdersView from './components/OrdersView';
 import NakladnoyView, { NakladnoySectionId } from './components/NakladnoyView';
 import WarehouseAuditModule from './warehouse-audit/components/WarehouseAuditModule';
+import WorkspaceHubView, { WorkspaceServiceTab } from './components/WorkspaceHubView';
+import CommunicationsModule from './components/CommunicationsModule';
+import AiAuditAgentView from './components/AiAuditAgentView';
+import OrderTaskSyncOverlay from './components/OrderTaskSyncOverlay';
 import SettingsView from './components/SettingsView';
 import LoginView from './components/LoginView';
 import TexLogo from './components/TexLogo';
@@ -71,7 +75,10 @@ import {
   X,
   Snowflake,
   TreePine,
-  ClipboardCheck
+  ClipboardCheck,
+  Briefcase,
+  MessageSquare,
+  Bot
 } from 'lucide-react';
 import WeatherOverlay from './components/WeatherOverlay';
 
@@ -80,6 +87,9 @@ export default function App() {
   const t = TRANSLATIONS[lang];
 
   const [activeTab, setActiveTab] = useState<string>('home');
+  const [workspaceInitialService, setWorkspaceInitialService] =
+    useState<WorkspaceServiceTab>('tasks');
+  const [docReportOrderNo, setDocReportOrderNo] = useState<string | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState<boolean>(false);
   
   // Единый источник истины: данные из «Заказы → Размеры по заказу»
@@ -311,17 +321,17 @@ export default function App() {
   };
 
   // Helper to strictly check tab permissions
-  const VALID_TABS = new Set(['home', 'buyurtmalar', 'nakladnoy', 'ombor_tekshiruvi', 'settings']);
+  const VALID_TABS = new Set(['home', 'buyurtmalar', 'nakladnoy', 'ombor_tekshiruvi', 'communications', 'workspace', 'ai_agent', 'settings']);
   const isTabAllowedForUser = (tabId: string, user: AppUser | null) => {
     if (!user) return false;
     if (!VALID_TABS.has(tabId)) return false;
     if (user.role === 'super_admin') return true;
-    if (tabId === 'home' || tabId === 'ombor_tekshiruvi') return true;
+    if (tabId === 'home' || tabId === 'ombor_tekshiruvi' || tabId === 'communications' || tabId === 'workspace' || tabId === 'ai_agent') return true;
     if (user.allowedTabs && user.allowedTabs.length > 0) {
       return user.allowedTabs.includes(tabId);
     }
     if (user.role === 'admin' && tabId !== 'settings') return true;
-    return tabId === 'buyurtmalar' || tabId === 'nakladnoy' || tabId === 'ombor_tekshiruvi';
+    return tabId === 'buyurtmalar' || tabId === 'nakladnoy' || tabId === 'ombor_tekshiruvi' || tabId === 'communications' || tabId === 'workspace' || tabId === 'ai_agent';
   };
 
   // Guard activeTab when currentUser changes or if an unallowed/removed tab is active
@@ -747,6 +757,15 @@ export default function App() {
     { id: 'buyurtmalar', label: lang === 'uz' ? 'Zakazlar' : 'Заказы', fullLabel: lang === 'uz' ? 'Zakazlar' : 'Заказы', icon: ShoppingBag, count: distinctOrdersCount },
     { id: 'nakladnoy', label: 'Накладная', fullLabel: 'Накладная', icon: FileSpreadsheet },
     { id: 'ombor_tekshiruvi', label: 'Ombor tekshiruvi', fullLabel: 'Ombor tekshiruvi', icon: ClipboardCheck },
+    {
+      id: 'communications',
+      label: lang === 'uz' ? 'Aloqa' : 'Коммуникации',
+      fullLabel: 'Communications',
+      icon: MessageSquare,
+      count: notifications.filter(n => !n.read).length
+    },
+    { id: 'workspace', label: 'Workspace', fullLabel: 'Google Workspace', icon: Briefcase },
+    { id: 'ai_agent', label: 'AI Agent', fullLabel: lang === 'uz' ? 'AI Agent' : 'AI Агент', icon: Bot },
     { id: 'settings', label: lang === 'uz' ? 'Sozlamalar' : 'Настройки', fullLabel: lang === 'uz' ? 'Sozlamalar' : 'Настройки', icon: SettingsIcon },
   ];
 
@@ -946,6 +965,15 @@ export default function App() {
               currentUser={currentUser}
               lang={lang}
               onNavigateToTab={setActiveTab}
+              onGenerateGoogleDocReport={(orderNo) => {
+                setWorkspaceInitialService('docs');
+                setDocReportOrderNo(orderNo);
+                setActiveTab('workspace');
+              }}
+              onOpenGoogleSheetsSync={() => {
+                setWorkspaceInitialService('sheets');
+                setActiveTab('workspace');
+              }}
             />
           )}
 
@@ -961,6 +989,73 @@ export default function App() {
 
           {activeTab === 'ombor_tekshiruvi' && (
             <WarehouseAuditModule />
+          )}
+
+          {activeTab === 'communications' && (
+            <CommunicationsModule
+              lang={lang}
+              orders={orders}
+              staffUsers={users}
+              notifications={notifications}
+              onMarkAsRead={(id) => setNotifications(prev => prev.map(n => n.id === id ? { ...n, read: true } : n))}
+              onMarkAllAsRead={() => setNotifications(prev => prev.map(n => ({ ...n, read: true })))}
+              onSelectOrder={handleSelectOrderById}
+              currentUser={currentUser}
+            />
+          )}
+
+          {activeTab === 'workspace' && (
+            <WorkspaceHubView
+              lang={lang}
+              orders={orders}
+              ledgerRows={ledgerRows}
+              sizeMatrices={sizeMatrices}
+              preselectedOrderNo={docReportOrderNo}
+              initialService={workspaceInitialService}
+              onClearPreselectedOrder={() => setDocReportOrderNo(null)}
+              onNavigateToOrders={() => setActiveTab('buyurtmalar')}
+              onSheetsPullCompleted={(msg) =>
+                addNotification(
+                  lang === 'ru'
+                    ? 'Синхронизация Google Sheets'
+                    : 'Google Sheets sinxronizatsiyasi',
+                  msg,
+                  'success'
+                )
+              }
+            />
+          )}
+
+          {activeTab === 'ai_agent' && (
+            <AiAuditAgentView
+              lang={lang}
+              orders={orders}
+              ledgerRows={ledgerRows}
+              sizeMatrices={sizeMatrices}
+              inventory={inventory}
+              boxes={boxes}
+              defects={defects}
+              printTasks={printTasks}
+              customers={customers}
+              users={users}
+              auditLogs={auditLogs}
+              onNavigateToTab={(tab) => {
+                setActiveTab(tab);
+                if (tab !== 'buyurtmalar') setSelectedOrderForModal(null);
+              }}
+              onSelectOrderByNo={(orderNo) => {
+                const targetNorm = orderNo.trim().toUpperCase();
+                const found = orders.find(
+                  o =>
+                    (o.mosCode || '').trim().toUpperCase() === targetNorm ||
+                    (o.orderNumber || '').trim().toUpperCase() === targetNorm
+                );
+                if (found) {
+                  setSelectedOrderForModal(found);
+                }
+                setActiveTab('buyurtmalar');
+              }}
+            />
           )}
 
           {activeTab === 'settings' && (
@@ -1111,6 +1206,18 @@ export default function App() {
           </div>
         </div>
       )}
+      {/* Global Background Order Stage -> Google Tasks Sync Watcher & Confirmation Modal */}
+      <OrderTaskSyncOverlay
+        orders={orders}
+        lang={lang}
+        onSyncCompleted={(msg) =>
+          addNotification(
+            lang === 'ru' ? 'Синхронизация Google Tasks' : 'Google Tasks sinxronizatsiyasi',
+            msg,
+            'success'
+          )
+        }
+      />
     </div>
   );
 }

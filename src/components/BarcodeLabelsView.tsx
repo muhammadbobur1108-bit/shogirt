@@ -95,12 +95,23 @@ export default function BarcodeLabelsView() {
   useEffect(() => {
     let isMounted = true;
 
-    if (localStorage.getItem('chust_labels_cleaned_v2') !== 'true') {
+    let alreadyCleaned = false;
+    try {
+      alreadyCleaned = localStorage.getItem('chust_labels_cleaned_v2') === 'true';
+    } catch {
+      alreadyCleaned = true;
+    }
+
+    if (!alreadyCleaned) {
       labelRepository.clearAll().then(() => {
         if (isMounted) {
           setItems([]);
           setSelectedItemId(null);
-          localStorage.setItem('chust_labels_cleaned_v2', 'true');
+          try {
+            localStorage.setItem('chust_labels_cleaned_v2', 'true');
+          } catch {
+            // ignore storage restriction
+          }
         }
       });
       return;

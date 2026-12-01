@@ -80,6 +80,8 @@ import {
   notifyOrdersStoreUpdated,
   getDeletePassword
 } from '../lib/ordersSizeStore';
+import GoogleSheetsStageImport from './GoogleSheetsStageImport';
+import { TEX_SHEETS_SYNCED_EVENT } from '../services/googleSheetsService';
 
 export type { FactoryLedgerRow, SizePresetId, SizeCellValues, OrderSizeMatrix };
 export { DEFAULT_MONTHS, INITIAL_FACTORY_DATA };
@@ -341,6 +343,8 @@ interface OrdersViewProps {
   currentUser?: AppUser | null;
   lang?: Language;
   onNavigateToTab?: (tab: string) => void;
+  onGenerateGoogleDocReport?: (orderNo: string) => void;
+  onOpenGoogleSheetsSync?: () => void;
 }
 
 export default function OrdersView(props: OrdersViewProps) {
@@ -589,7 +593,9 @@ export default function OrdersView(props: OrdersViewProps) {
   const sizeMatrixManualCaretRef = useRef(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+  const [isSheetsImportModalOpen, setIsSheetsImportModalOpen] = useState(false);
   const isInitialMountRef = useRef(true);
+  const skipNextDirtyFlagRef = useRef(false);
 
   // Автосохранение и глобальная синхронизация в Дашборд и остальные вкладки (без пустых черновиков)
   useEffect(() => {
@@ -609,10 +615,37 @@ export default function OrdersView(props: OrdersViewProps) {
     }
     if (isInitialMountRef.current) {
       isInitialMountRef.current = false;
+    } else if (skipNextDirtyFlagRef.current) {
+      skipNextDirtyFlagRef.current = false;
     } else {
       setHasUnsavedChanges(true);
     }
   }, [committedLedgerRows, sizeMatrices, onSyncOrdersFromLedger]);
+
+  // Reload orders & matrices immediately when Google Sheets Import updates the store
+  useEffect(() => {
+    const handleSheetsSynced = () => {
+      const store = loadOrdersAndMatrices();
+      skipNextDirtyFlagRef.current = true;
+      setLedgerRows(store.rows);
+      setSizeMatrices(store.matrices);
+      setBrandsList(loadBrandsList());
+      try {
+        const rawM = localStorage.getItem(STORAGE_MONTHS_KEY);
+        if (rawM) {
+          const parsedM = JSON.parse(rawM);
+          if (Array.isArray(parsedM) && parsedM.length > 0) {
+            setMonthsList(parsedM.map(String).filter(Boolean));
+          }
+        }
+      } catch {
+        // ignore storage read error
+      }
+      setHasUnsavedChanges(false);
+    };
+    window.addEventListener(TEX_SHEETS_SYNCED_EVENT, handleSheetsSynced);
+    return () => window.removeEventListener(TEX_SHEETS_SYNCED_EVENT, handleSheetsSynced);
+  }, []);
 
   // Переход из Дашборда к конкретному заказу в «Размеры по заказу»
   useEffect(() => {
@@ -4520,6 +4553,20 @@ export default function OrdersView(props: OrdersViewProps) {
               <span>{lang === 'uz' ? 'Excel varaq (Ctrl+V)' : 'Excel-лист (Ctrl+V)'}</span>
             </button>
 
+            <button
+              type="button"
+              onClick={() => setIsSheetsImportModalOpen(true)}
+              className="px-3 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer border transition-all whitespace-nowrap shrink-0 bg-emerald-950/80 text-emerald-200 border-emerald-500/40 hover:bg-emerald-900/80"
+              title={
+                lang === 'uz'
+                  ? 'Har bir bosqich uchun Google Sheets fayllaridan buyurtmalarni avtomatik o‘qish va sinxronlash'
+                  : 'Автоматический импорт и синхронизация заказов из Google Sheets по этапам'
+              }
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Google Sheets Import</span>
+            </button>
+
             {derivedLedgerRows.length > 0 && (
               <button
                 type="button"
@@ -4579,6 +4626,15 @@ export default function OrdersView(props: OrdersViewProps) {
               <FileSpreadsheet className="w-3.5 h-3.5" />
               <span>{lang === 'uz' ? 'XLSX yuklab olish' : 'Скачать XLSX'}</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => setIsSheetsImportModalOpen(true)}
+              className="px-3 py-2 bg-emerald-950/80 hover:bg-emerald-900/80 text-emerald-200 font-black rounded-xl text-xs flex items-center gap-1.5 shadow cursor-pointer border border-emerald-500/40 whitespace-nowrap shrink-0"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Google Sheets Import</span>
+            </button>
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
@@ -4606,6 +4662,41 @@ export default function OrdersView(props: OrdersViewProps) {
               <FileText className="w-3.5 h-3.5" />
               <span>{lang === 'uz' ? 'PDF yuklab olish' : 'Скачать PDF'}</span>
             </button>
+
+            {props.onGenerateGoogleDocReport &&
+              (monitorPreviewRow?.orderNo ||
+                activeSizeRow?.orderNo ||
+                committedLedgerRows[0]?.orderNo) && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    props.onGenerateGoogleDocReport?.(
+                      monitorPreviewRow?.orderNo ||
+                        activeSizeRow?.orderNo ||
+                        committedLedgerRows[0]?.orderNo ||
+                        ''
+                    )
+                  }
+                  className="px-3 py-2 bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-white font-black rounded-xl text-xs flex items-center gap-1.5 shadow cursor-pointer border border-cyan-400/40 whitespace-nowrap shrink-0"
+                  title={
+                    lang === 'uz'
+                      ? 'Tanlangan buyurtma bo‘yicha Google Doc hisobot yaratish'
+                      : 'Создать официальный отчёт Google Doc по заказу'
+                  }
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>{lang === 'uz' ? 'Google Doc Hisobot' : 'Отчёт Google Doc'}</span>
+                </button>
+              )}
+
+            <button
+              type="button"
+              onClick={() => setIsSheetsImportModalOpen(true)}
+              className="px-3 py-2 bg-emerald-950/80 hover:bg-emerald-900/80 text-emerald-200 font-black rounded-xl text-xs flex items-center gap-1.5 shadow cursor-pointer border border-emerald-500/40 whitespace-nowrap shrink-0"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Google Sheets Import</span>
+            </button>
           </div>
         )}
       </div>
@@ -4626,6 +4717,7 @@ export default function OrdersView(props: OrdersViewProps) {
           onChangeSizePreset={handleFolderChangeSizePreset}
           onAddSizeColumn={handleFolderAddSizeColumn}
           onAddColorToFolder={handleFolderAddColorToFolder}
+          onGenerateGoogleDocReport={props.onGenerateGoogleDocReport}
           onRequestDeleteFolder={ordNo => {
             setIsClearAllConfirmOpen(false);
             setRowToDelete(null);
@@ -5191,6 +5283,58 @@ export default function OrdersView(props: OrdersViewProps) {
               >
                 {lang === 'uz' ? 'Yopish' : 'Закрыть'}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+          МОДАЛ GOOGLE SHEETS IMPORT (СИНХРОНИЗАЦИЯ ВСЕХ ЭТАПОВ ПРОИЗВОДСТВА)
+         ========================================================================= */}
+      {isSheetsImportModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-slate-950 border border-emerald-500/35 rounded-2xl w-full max-w-5xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+            <div className="px-5 py-3.5 bg-slate-900 border-b border-white/10 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <FileSpreadsheet className="w-5 h-5 text-emerald-400" />
+                <div>
+                  <h3 className="text-sm font-black text-white">
+                    Google Sheets Import
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    {lang === 'uz'
+                      ? 'Har bir ishlab chiqarish bosqichi uchun Google Sheets fayllarini avtomatik o‘qish va buyurtmalar bilan sinxronlash'
+                      : 'Автоматическое чтение файлов Google Sheets по этапам и синхронизация с заказами ERP'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsSheetsImportModalOpen(false)}
+                className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white cursor-pointer"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 sm:p-5 overflow-y-auto flex-1">
+              <GoogleSheetsStageImport
+                lang={lang}
+                onShowNotice={(_type, text) => showNotice(text)}
+                onOpenWorkspaceSheets={
+                  props.onOpenGoogleSheetsSync
+                    ? () => {
+                        setIsSheetsImportModalOpen(false);
+                        props.onOpenGoogleSheetsSync?.();
+                      }
+                    : undefined
+                }
+              />
             </div>
           </div>
         </div>

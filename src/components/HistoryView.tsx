@@ -1132,7 +1132,7 @@ ALTER PUBLICATION supabase_realtime ADD TABLE audit_logs;`}
                   </span>
                   <button
                     onClick={() => {
-                      navigator.clipboard.writeText(supabaseCodeSnippet);
+                      navigator.clipboard?.writeText(supabaseCodeSnippet)?.catch(() => {});
                       setCopiedCode(true);
                       setTimeout(() => setCopiedCode(false), 2000);
                     }}

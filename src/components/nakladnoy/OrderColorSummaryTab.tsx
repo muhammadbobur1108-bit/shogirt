@@ -32,9 +32,8 @@ export const OrderColorSummaryTab: React.FC<OrderColorSummaryTabProps> = ({ rows
     if (filtered.length === 0) return;
     const aoa = [
       ['Всего заказ цвет'],
-      ['№', 'Заказ', 'Модель', 'Наименование', 'Цвет', 'Кол-во', 'Тары'],
+      ['Заказ', 'Модель', 'Наименование', 'Цвет', 'Кол-во', 'Тары'],
       ...filtered.map(r => [
-        r.displayNo,
         r.orderNo,
         r.model,
         r.productName,
@@ -42,11 +41,10 @@ export const OrderColorSummaryTab: React.FC<OrderColorSummaryTabProps> = ({ rows
         r.totalQty,
         r.taraList.join(', ')
       ]),
-      ['', '', '', '', 'ИТОГО', grandTotalQty, '']
+      ['', '', '', 'ИТОГО', grandTotalQty, '']
     ];
     const ws = XLSX.utils.aoa_to_sheet(aoa);
     ws['!cols'] = [
-      { wch: 10 },
       { wch: 16 },
       { wch: 26 },
       { wch: 28 },
@@ -95,7 +93,6 @@ export const OrderColorSummaryTab: React.FC<OrderColorSummaryTabProps> = ({ rows
           <table className="w-full border-collapse text-xs">
             <thead>
               <tr className="bg-[#4472C4] text-white font-bold">
-                <th className="px-2.5 py-2 border border-slate-300 text-center w-16">№</th>
                 <th className="px-2.5 py-2 border border-slate-300 text-left min-w-[120px]">Заказ</th>
                 <th className="px-2.5 py-2 border border-slate-300 text-left min-w-[180px]">Модель</th>
                 <th className="px-2.5 py-2 border border-slate-300 text-left min-w-[180px]">Наименование</th>
@@ -106,7 +103,7 @@ export const OrderColorSummaryTab: React.FC<OrderColorSummaryTabProps> = ({ rows
             <tbody className="tabular-nums">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-10 text-center text-slate-500 text-xs">
+                  <td colSpan={5} className="py-10 text-center text-slate-500 text-xs">
                     Нет данных для сводного отчёта. Сначала заполните «Упаковочный лист».
                   </td>
                 </tr>
@@ -117,12 +114,11 @@ export const OrderColorSummaryTab: React.FC<OrderColorSummaryTabProps> = ({ rows
                     className={idx % 2 === 0 ? 'bg-[#D9E1F2]/60 hover:bg-sky-50' : 'bg-white hover:bg-sky-50'}
                   >
                     <td
-                      className="px-2.5 py-2 border border-slate-300 text-center font-mono font-bold"
+                      className="px-2.5 py-2 border border-slate-300 font-semibold"
                       title={item.taraList.length > 1 ? `Номера тар: ${item.taraList.join(', ')}` : undefined}
                     >
-                      {item.displayNo}
+                      {item.orderNo}
                     </td>
-                    <td className="px-2.5 py-2 border border-slate-300 font-semibold">{item.orderNo}</td>
                     <td className="px-2.5 py-2 border border-slate-300">{item.model}</td>
                     <td className="px-2.5 py-2 border border-slate-300">{item.productName}</td>
                     <td className="px-2.5 py-2 border border-slate-300">{item.color}</td>
@@ -136,7 +132,7 @@ export const OrderColorSummaryTab: React.FC<OrderColorSummaryTabProps> = ({ rows
             {filtered.length > 0 && (
               <tfoot>
                 <tr className="bg-slate-200 font-black text-slate-950">
-                  <td colSpan={5} className="px-2.5 py-2 border border-slate-300 text-right">
+                  <td colSpan={4} className="px-2.5 py-2 border border-slate-300 text-right">
                     ИТОГО ПО ЦВЕТАМ И ЗАКАЗАМ:
                   </td>
                   <td className="px-2.5 py-2 border border-slate-300 text-right font-mono">

@@ -3,6 +3,7 @@ import path from "path";
 import crypto from "crypto";
 import cookieParser from "cookie-parser";
 import dotenv from "dotenv";
+import { Type, ThinkingLevel } from "@google/genai";
 
 dotenv.config();
 
@@ -209,6 +210,10 @@ function ensureVite() {
 }
 
 // Middleware
+app.use((_req, res, next) => {
+  res.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+  next();
+});
 app.use(cookieParser());
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
@@ -307,9 +312,10 @@ app.post("/api/auth/login", async (req, res) => {
     // Look up user in systemUsers
     let user = systemUsers.find(u =>
       u.username.toLowerCase() === trimmedLogin ||
+      ((u as any).email && String((u as any).email).toLowerCase() === trimmedLogin) ||
       u.phone.replace(/\D/g, '') === trimmedLogin.replace(/\D/g, '') ||
       u.fullName.toLowerCase().includes(trimmedLogin) ||
-      (trimmedLogin === 'muhammadbobur1108@gmail.com' && u.username === 'muhammadbobur') ||
+      ((trimmedLogin === 'muhammadbobur1108@gmail.com' || trimmedLogin === 'officeteambe@gmail.com') && u.username === 'muhammadbobur') ||
       (trimmedLogin === 'admin' && (u.username === 'super_admin' || u.username === 'muhammadbobur'))
     );
 
@@ -836,6 +842,224 @@ Hozirgi tizim holati (buyurtmalar va ombor): ${JSON.stringify(context || {})}`;
   } catch (error: any) {
     console.error("Gemini API error:", error);
     res.status(500).json({ error: "AI so'rovida xatolik yuz berdi: " + error.message });
+  }
+});
+
+// PROTECTED API endpoint: Full-ERP AI Data Audit Agent (gemini-4-hydrogen)
+app.post("/api/ai/audit", requireAuth, async (req, res) => {
+  try {
+    const { snapshot, deterministicFindings, lang = "uz", focusArea = "all" } = req.body || {};
+    if (!snapshot || typeof snapshot !== "object") {
+      return res.status(400).json({ error: "Audit uchun ERP ma'lumotlari (snapshot) yuborilmadi." });
+    }
+
+    const ai = await getAi();
+    if (!ai) {
+      return res.status(503).json({
+        error:
+          lang === "ru"
+            ? "GEMINI_API_KEY не настроен на сервере. Добавьте ключ в Secrets для запуска AI-агента."
+            : "GEMINI_API_KEY serverda sozlanmagan. AI Agent ishlashi uchun Secrets bo'limida kalit kiriting.",
+      });
+    }
+
+    const targetLangLabel = lang === "ru" ? "Русский (Russian)" : "O'zbek tili (Lotin yozuvida)";
+    const focusNote =
+      focusArea && focusArea !== "all"
+        ? `Primary focus module requested by user: ${focusArea}.`
+        : "Perform a comprehensive cross-module audit across ALL ERP sections.";
+
+    const systemInstruction = `You are "Shogirt ERP AI Audit Agent", a senior textile factory auditor, production controller, and data integrity specialist.
+Your task is to inspect the live ERP system snapshot and deterministic rule findings, identify root causes, cross-module discrepancies (Orders vs Size Matrices vs Packing/Nakladnoy vs Warehouse Audit vs Inventory/Defects/Users/Sync), prioritize operational risks, and output a clear, actionable audit report.
+
+STRICT RULES:
+1. Base EVERY number, order code, model, color, and count strictly on the provided ERP snapshot and deterministic findings. Never invent non-existent orders, metrics, or facts.
+2. Communicate all text fields strictly in ${targetLangLabel}.
+3. If the ERP dataset is small or empty in some modules, accurately report which modules have 0 records and focus on the populated ones.
+4. Highlight hidden cross-module patterns (e.g., orders with high defect rates, blocked packing labels, unlinked warehouse audit rows, stage bottlenecks where Sewing lags Distribution or Packaging exceeds Distribution, inventory shortages vs active orders, duplicate user PINs).
+5. Return ONLY valid JSON matching the requested schema.`;
+
+    const auditPromptPayload = {
+      focusArea,
+      focusNote,
+      snapshot,
+      deterministicFindings: Array.isArray(deterministicFindings)
+        ? deterministicFindings.slice(0, 60)
+        : [],
+    };
+
+    const response = await ai.models.generateContent({
+      model: "gemini-4-hydrogen",
+      contents: `Analyze this complete Shogirt ERP data snapshot and deterministic rule scan:\n\n${JSON.stringify(
+        auditPromptPayload
+      )}`,
+      config: {
+        systemInstruction,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            overallStatus: {
+              type: Type.STRING,
+              description: "One of: healthy, attention_needed, critical_risk",
+            },
+            healthScore: {
+              type: Type.INTEGER,
+              description: "Data integrity score from 0 to 100 calculated from error density and severity",
+            },
+            executiveSummary: {
+              type: Type.STRING,
+              description: "Concise 3-4 sentence overall audit assessment of all ERP modules",
+            },
+            crossModuleInsights: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+              description: "Key cross-module correlations or bottlenecks discovered",
+            },
+            aiFindings: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  severity: { type: Type.STRING, description: "critical, warning, or info" },
+                  module: {
+                    type: Type.STRING,
+                    description:
+                      "orders, size_matrix, nakladnoy, warehouse_audit, inventory, defects, print, users, customers, or sync",
+                  },
+                  title: { type: Type.STRING },
+                  description: { type: Type.STRING },
+                  affectedRefs: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                  recommendation: { type: Type.STRING },
+                },
+                required: ["severity", "module", "title", "description", "affectedRefs", "recommendation"],
+              },
+            },
+            priorityActionPlan: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  step: { type: Type.INTEGER },
+                  ownerRole: { type: Type.STRING },
+                  action: { type: Type.STRING },
+                  impact: { type: Type.STRING },
+                },
+                required: ["step", "ownerRole", "action", "impact"],
+              },
+            },
+          },
+          required: [
+            "overallStatus",
+            "healthScore",
+            "executiveSummary",
+            "crossModuleInsights",
+            "aiFindings",
+            "priorityActionPlan",
+          ],
+        },
+      },
+    });
+
+    const rawText = (response?.text || "{}").trim();
+    let parsed: any;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      const cleaned = rawText.replace(/```json/gi, "").replace(/```/g, "").trim();
+      parsed = JSON.parse(cleaned);
+    }
+
+    return res.json({
+      success: true,
+      model: "gemini-4-hydrogen",
+      auditedAt: new Date().toISOString(),
+      report: parsed,
+    });
+  } catch (error: any) {
+    console.error("API /api/ai/audit error:", error);
+    const status = typeof error?.status === "number" && error.status >= 400 ? error.status : 500;
+    return res.status(status).json({
+      success: false,
+      error: error?.message || "AI Audit so'rovida xatolik yuz berdi.",
+    });
+  }
+});
+
+// PROTECTED API endpoint: Interactive AI Agent Q&A grounded in live ERP Audit Snapshot
+app.post("/api/ai/audit-chat", requireAuth, async (req, res) => {
+  try {
+    const { question, history = [], snapshot, deterministicFindings = [], lang = "uz" } = req.body || {};
+    if (!question || typeof question !== "string" || !question.trim()) {
+      return res.status(400).json({ error: "Savol matni bo'sh bo'lmasligi kerak." });
+    }
+
+    const ai = await getAi();
+    if (!ai) {
+      return res.status(503).json({
+        error:
+          lang === "ru"
+            ? "GEMINI_API_KEY не настроен на сервере. Добавьте ключ в Secrets для диалога с AI-агентом."
+            : "GEMINI_API_KEY serverda sozlanmagan. AI Agent bilan suhbatlashish uchun Secrets bo'limida kalit kiriting.",
+      });
+    }
+
+    const targetLangLabel = lang === "ru" ? "Русский (Russian)" : "O'zbek tili (Lotin yozuvida)";
+    const systemInstruction = `You are "Shogirt ERP AI Audit Agent" answering operational & data-integrity questions for factory managers.
+Reply strictly in ${targetLangLabel}. Be concise, factual, cite exact order numbers, quantities, tara/box counts, and module names from the provided ERP snapshot.
+If a value is missing or zero in the snapshot, state that clearly instead of guessing.
+
+LIVE ERP SNAPSHOT:
+${JSON.stringify(snapshot || {})}
+
+DETECTED DETERMINISTIC FINDINGS:
+${JSON.stringify(Array.isArray(deterministicFindings) ? deterministicFindings.slice(0, 50) : [])}`;
+
+    const chatContents = [
+      ...(Array.isArray(history)
+        ? history
+            .filter(
+              (m: any) =>
+                m &&
+                (m.role === "user" || m.role === "model") &&
+                typeof m.text === "string" &&
+                m.text.trim()
+            )
+            .slice(-10)
+            .map((m: any) => ({
+              role: m.role,
+              parts: [{ text: m.text }],
+            }))
+        : []),
+      { role: "user", parts: [{ text: question.trim() }] },
+    ];
+
+    const response = await ai.models.generateContent({
+      model: "gemini-4-hydrogen",
+      contents: chatContents,
+      config: {
+        systemInstruction,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      },
+    });
+
+    return res.json({
+      success: true,
+      model: "gemini-4-hydrogen",
+      answer: response?.text || "",
+      answeredAt: new Date().toISOString(),
+    });
+  } catch (error: any) {
+    console.error("API /api/ai/audit-chat error:", error);
+    const status = typeof error?.status === "number" && error.status >= 400 ? error.status : 500;
+    return res.status(status).json({
+      success: false,
+      error: error?.message || "AI Agent javob berishda xatolik yuz berdi.",
+    });
   }
 });
 

@@ -1,25 +1,35 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import jsQR from 'jsqr';
 import { BrowserQRCodeReader } from '@zxing/browser';
 import {
   ArrowDownUp,
   Camera,
   CheckCircle2,
   CheckSquare,
+  ExternalLink,
   FilePlus2,
   Flashlight,
   Hash,
   Image as ImageIcon,
+  Loader2,
   QrCode,
+  RefreshCw,
   RotateCcw,
   ScanLine,
   Search,
   Square,
+  Upload,
   X
 } from 'lucide-react';
 import {
   PackingListRow,
   extractQrTokenFromScan
 } from '../../lib/nakladnoyStore';
+import {
+  applyBatchQrMatches,
+  getNativeQrBarcodeDetector,
+  runConcurrentBatchImageQrScan
+} from '../../lib/batchQrScanner';
 
 interface ShipmentQrTabProps {
   rows: PackingListRow[];
@@ -54,17 +64,42 @@ export const ShipmentQrTab: React.FC<ShipmentQrTabProps> = ({
   const [sortByScanIndex, setSortByScanIndex] = useState<boolean>(false);
 
   const [isCameraOpen, setIsCameraOpen] = useState<boolean>(false);
+  const [cameraSessionSeq, setCameraSessionSeq] = useState<number>(0);
+  const [isCameraStarting, setIsCameraStarting] = useState<boolean>(false);
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>('');
   const [torchSupported, setTorchSupported] = useState<boolean>(false);
   const [torchOn, setTorchOn] = useState<boolean>(false);
   const [cameraError, setCameraError] = useState<string>('');
+  const [cameraPermissionBlocked, setCameraPermissionBlocked] = useState<boolean>(false);
 
   const [lastScannedBanner, setLastScannedBanner] = useState<{ ok: boolean; text: string } | null>(null);
   const [recentScans, setRecentScans] = useState<ScanFeedItem[]>([]);
 
+  const [batchProgress, setBatchProgress] = useState<{
+    completed: number;
+    total: number;
+    newlyMatched: number;
+    duplicates: number;
+    elapsedMs: number;
+  } | null>(null);
+  const [batchSummary, setBatchSummary] = useState<{
+    total: number;
+    newlyMatched: number;
+    duplicates: number;
+    notFound: Array<{ fileName: string; payload: string }>;
+    unreadable: string[];
+    elapsedMs: number;
+    cancelled: boolean;
+  } | null>(null);
+  const [showBatchDetails, setShowBatchDetails] = useState<boolean>(false);
+  const [isDraggingFiles, setIsDraggingFiles] = useState<boolean>(false);
+
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const controlsRef = useRef<{ stop: () => void } | null>(null);
+  const activeStreamRef = useRef<MediaStream | null>(null);
+  const pendingStreamRef = useRef<MediaStream | null>(null);
+  const activeStreamDeviceIdRef = useRef<string>('');
+  const batchAbortRef = useRef<AbortController | null>(null);
   const lastDecodedRef = useRef<{ code: string; ts: number }>({ code: '', ts: 0 });
   const scannerInputRef = useRef<HTMLInputElement | null>(null);
   const qrImageInputRef = useRef<HTMLInputElement | null>(null);
@@ -259,119 +294,348 @@ export const ShipmentQrTab: React.FC<ShipmentQrTabProps> = ({
     return () => document.removeEventListener('keydown', handleGlobalKeyDown);
   }, [applyQrScanResult]);
 
-  const stopCamera = useCallback(() => {
-    if (controlsRef.current) {
-      try {
-        controlsRef.current.stop();
-      } catch {
-        // ignore
-      }
-      controlsRef.current = null;
-    }
-    const vid = videoRef.current;
-    if (vid && vid.srcObject) {
-      const stream = vid.srcObject as MediaStream;
+  const stopMediaTracks = useCallback((stream: MediaStream | null) => {
+    if (!stream) return;
+    try {
       stream.getTracks().forEach(t => t.stop());
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const stopCamera = useCallback(() => {
+    stopMediaTracks(pendingStreamRef.current);
+    pendingStreamRef.current = null;
+    stopMediaTracks(activeStreamRef.current);
+    activeStreamRef.current = null;
+    activeStreamDeviceIdRef.current = '';
+    const vid = videoRef.current;
+    if (vid) {
+      if (vid.srcObject) {
+        stopMediaTracks(vid.srcObject as MediaStream);
+      }
       vid.srcObject = null;
     }
     setTorchOn(false);
     setTorchSupported(false);
+    setIsCameraStarting(false);
     setIsCameraOpen(false);
+  }, [stopMediaTracks]);
+
+  const acquireCameraStream = useCallback(async (preferredDeviceId?: string): Promise<MediaStream> => {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      const err = new Error('Camera API unavailable');
+      err.name = 'SecurityError';
+      throw err;
+    }
+
+    const attempts: MediaStreamConstraints[] = preferredDeviceId
+      ? [
+          {
+            video: {
+              deviceId: { exact: preferredDeviceId },
+              width: { ideal: 1280 },
+              height: { ideal: 720 }
+            },
+            audio: false
+          },
+          { video: { deviceId: { exact: preferredDeviceId } }, audio: false },
+          { video: { facingMode: { ideal: 'environment' } }, audio: false },
+          { video: true, audio: false }
+        ]
+      : [
+          {
+            video: {
+              facingMode: { ideal: 'environment' },
+              width: { ideal: 1280 },
+              height: { ideal: 720 }
+            },
+            audio: false
+          },
+          { video: { facingMode: 'environment' }, audio: false },
+          { video: true, audio: false }
+        ];
+
+    let lastErr: unknown;
+    for (const constraints of attempts) {
+      try {
+        return await navigator.mediaDevices.getUserMedia(constraints);
+      } catch (err) {
+        lastErr = err;
+        const name = (err as { name?: string })?.name || '';
+        // Permission denied or security error won't succeed on looser constraints
+        if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
+          throw err;
+        }
+      }
+    }
+    throw lastErr;
   }, []);
+
+  const describeCameraError = useCallback((err: unknown): { message: string; permissionBlocked: boolean } => {
+    const name = (err as { name?: string })?.name || '';
+    if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+      return {
+        permissionBlocked: true,
+        message:
+          'Доступ к камере отклонён. Нажмите «Разрешить» в запросе браузера на телефоне, либо откройте страницу в отдельной вкладке браузера.'
+      };
+    }
+    if (name === 'SecurityError') {
+      return {
+        permissionBlocked: true,
+        message:
+          'Браузер заблокировал камеру в текущем окне или без HTTPS. Нажмите «Открыть в новой вкладке» для прямого запуска с телефона.'
+      };
+    }
+    if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+      return {
+        permissionBlocked: false,
+        message: 'Камера не обнаружена на устройстве. Используйте загрузку фото (до 200+ шт) или USB/Bluetooth-сканер.'
+      };
+    }
+    if (name === 'NotReadableError' || name === 'TrackStartError') {
+      return {
+        permissionBlocked: false,
+        message: 'Камера занята другим приложением. Закройте сторонние приложения с камерой и нажмите «Повторить».'
+      };
+    }
+    return {
+      permissionBlocked: true,
+      message:
+        'Не удалось запустить камеру. Разрешите доступ к камере на телефоне, откройте в новой вкладке или загрузите фото пакетом (до 200+ шт).'
+    };
+  }, []);
+
+  const handleOpenCamera = useCallback(async (overrideDeviceId?: string) => {
+    setCameraError('');
+    setCameraPermissionBlocked(false);
+    setTorchOn(false);
+    setTorchSupported(false);
+    setIsCameraStarting(true);
+
+    stopMediaTracks(pendingStreamRef.current);
+    pendingStreamRef.current = null;
+    stopMediaTracks(activeStreamRef.current);
+    activeStreamRef.current = null;
+
+    try {
+      // Request getUserMedia directly inside click gesture so iOS Safari / Android Chrome prompt immediately
+      const stream = await acquireCameraStream(overrideDeviceId ?? (selectedDeviceId || undefined));
+      pendingStreamRef.current = stream;
+      setCameraSessionSeq(s => s + 1);
+      setIsCameraOpen(true);
+    } catch (err) {
+      console.error(err);
+      const parsed = describeCameraError(err);
+      setCameraError(parsed.message);
+      setCameraPermissionBlocked(parsed.permissionBlocked);
+      setIsCameraStarting(false);
+      setCameraSessionSeq(s => s + 1);
+      setIsCameraOpen(true);
+    }
+  }, [acquireCameraStream, describeCameraError, selectedDeviceId, stopMediaTracks]);
 
   useEffect(() => {
     if (!isCameraOpen) return;
+    if (cameraError) {
+      setIsCameraStarting(false);
+      return;
+    }
+
     let cancelled = false;
+    let scanTimer: ReturnType<typeof setTimeout> | null = null;
+    let ownedStream: MediaStream | null = null;
+    const scanCanvas = document.createElement('canvas');
+    const scanCtx = scanCanvas.getContext('2d', { willReadFrequently: true });
+    const zxingReader = new BrowserQRCodeReader();
 
-    const startCamera = async () => {
-      setCameraError('');
-      setTorchOn(false);
-      setTorchSupported(false);
-      try {
-        const reader = new BrowserQRCodeReader();
-        const videoEl = videoRef.current;
-        if (!videoEl) return;
+    const setupAndScan = async () => {
+      const videoEl = videoRef.current;
+      if (!videoEl) return;
 
-        let deviceToUse: string | undefined = selectedDeviceId || undefined;
-        try {
-          const devices = await BrowserQRCodeReader.listVideoInputDevices();
-          if (!cancelled) setVideoDevices(devices);
-          if (!deviceToUse && devices.length > 0) {
-            const backCam = devices.find(d => /back|rear|environment|задн/i.test(d.label));
-            deviceToUse = (backCam || devices[0])?.deviceId;
-            if (deviceToUse && !cancelled) setSelectedDeviceId(deviceToUse);
-          }
-        } catch {
-          // fallback to browser default
-        }
+      let stream = pendingStreamRef.current;
+      pendingStreamRef.current = null;
 
-        const controls = await reader.decodeFromVideoDevice(
-          deviceToUse,
-          videoEl,
-          (result) => {
-            if (!result || cancelled) return;
-            const text = result.getText();
-            const now = Date.now();
-            // Антидребезг 1.6 сек для одного и того же QR
-            if (lastDecodedRef.current.code === text && now - lastDecodedRef.current.ts < 1600) {
-              return;
-            }
-            lastDecodedRef.current = { code: text, ts: now };
-            applyQrScanResult(text);
-          }
-        );
+      if (!stream) {
+        const needsNewStream =
+          !activeStreamRef.current ||
+          (selectedDeviceId && activeStreamDeviceIdRef.current !== selectedDeviceId);
 
-        if (cancelled) {
-          controls.stop();
+        if (!needsNewStream && activeStreamRef.current) {
+          stream = activeStreamRef.current;
         } else {
-          controlsRef.current = controls;
-          // Проверка поддержки фонарика на мобильном устройстве
-          setTimeout(() => {
-            try {
-              const stream = videoEl.srcObject as MediaStream | null;
-              const track = stream?.getVideoTracks()?.[0];
-              const caps = track?.getCapabilities?.() as { torch?: boolean } | undefined;
-              if (caps?.torch) setTorchSupported(true);
-            } catch {
-              // torch unsupported
+          stopMediaTracks(activeStreamRef.current);
+          activeStreamRef.current = null;
+          setIsCameraStarting(true);
+          try {
+            stream = await acquireCameraStream(selectedDeviceId || undefined);
+          } catch (err) {
+            if (!cancelled) {
+              const parsed = describeCameraError(err);
+              setCameraError(parsed.message);
+              setCameraPermissionBlocked(parsed.permissionBlocked);
+              setIsCameraStarting(false);
             }
-          }, 350);
-        }
-      } catch (err) {
-        console.error(err);
-        if (!cancelled) {
-          setCameraError(
-            'Не удалось включить камеру. Разрешите доступ к камере в браузере, либо используйте кнопку «С фото» или USB/Bluetooth-сканер.'
-          );
+            return;
+          }
         }
       }
+
+      if (cancelled) {
+        stopMediaTracks(stream);
+        return;
+      }
+
+      ownedStream = stream;
+      activeStreamRef.current = stream;
+      const track = stream.getVideoTracks()[0];
+      const settingsDeviceId = track?.getSettings?.()?.deviceId || '';
+      activeStreamDeviceIdRef.current = settingsDeviceId;
+      if (settingsDeviceId && !selectedDeviceId) {
+        setSelectedDeviceId(settingsDeviceId);
+      }
+
+      try {
+        videoEl.setAttribute('playsinline', 'true');
+        videoEl.muted = true;
+        videoEl.srcObject = stream;
+        await videoEl.play();
+      } catch {
+        // play() may throw AbortError if closed quickly
+      }
+
+      if (cancelled) return;
+      setIsCameraStarting(false);
+
+      // Populate device list AFTER permission is granted (required for labels on mobile)
+      try {
+        if (navigator.mediaDevices?.enumerateDevices) {
+          const allDevices = await navigator.mediaDevices.enumerateDevices();
+          const cams = allDevices.filter(d => d.kind === 'videoinput');
+          if (!cancelled) setVideoDevices(cams);
+        }
+      } catch {
+        // ignore enumerate failure
+      }
+
+      // Enable continuous autofocus and check torch support if mobile camera allows it
+      try {
+        const caps = track?.getCapabilities?.() as { torch?: boolean; focusMode?: string[] } | undefined;
+        if (caps?.torch) setTorchSupported(true);
+        if (caps?.focusMode?.includes('continuous')) {
+          await track.applyConstraints({
+            advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet]
+          });
+        }
+      } catch {
+        // optional capabilities
+      }
+
+      const nativeDetector = await getNativeQrBarcodeDetector();
+      let missCount = 0;
+
+      const handleDecodedText = (text: string) => {
+        const now = Date.now();
+        if (lastDecodedRef.current.code === text && now - lastDecodedRef.current.ts < 1600) {
+          return;
+        }
+        lastDecodedRef.current = { code: text, ts: now };
+        applyQrScanResult(text);
+      };
+
+      const scanFrame = async () => {
+        if (cancelled) return;
+
+        if (videoEl.readyState >= 2 && videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
+          let found = false;
+
+          if (nativeDetector) {
+            try {
+              const detected = await nativeDetector.detect(videoEl);
+              for (const item of detected) {
+                const raw = (item.rawValue || '').trim();
+                if (raw) {
+                  handleDecodedText(raw);
+                  found = true;
+                }
+              }
+            } catch {
+              // fallback to canvas below
+            }
+          }
+
+          if (!found && scanCtx) {
+            const maxDim = 720;
+            const scale = Math.min(1, maxDim / Math.max(videoEl.videoWidth, videoEl.videoHeight));
+            const w = Math.max(1, Math.round(videoEl.videoWidth * scale));
+            const h = Math.max(1, Math.round(videoEl.videoHeight * scale));
+            if (scanCanvas.width !== w) scanCanvas.width = w;
+            if (scanCanvas.height !== h) scanCanvas.height = h;
+            scanCtx.drawImage(videoEl, 0, 0, w, h);
+
+            const imgData = scanCtx.getImageData(0, 0, w, h);
+            const code = jsQR(imgData.data, w, h, { inversionAttempts: 'dontInvert' });
+            if (code?.data?.trim()) {
+              handleDecodedText(code.data.trim());
+              found = true;
+            } else {
+              missCount += 1;
+              // Every 3rd frame miss, try ZXing for tilted/curved stickers
+              if (missCount % 3 === 0) {
+                try {
+                  const res = zxingReader.decodeFromCanvas(scanCanvas);
+                  const text = res?.getText()?.trim();
+                  if (text) {
+                    handleDecodedText(text);
+                    found = true;
+                  }
+                } catch {
+                  // no QR in frame
+                }
+              }
+            }
+          }
+        }
+
+        if (!cancelled) {
+          scanTimer = setTimeout(scanFrame, nativeDetector ? 90 : 120);
+        }
+      };
+
+      scanTimer = setTimeout(scanFrame, 80);
     };
 
-    const timer = setTimeout(startCamera, 120);
+    void setupAndScan();
+
     return () => {
       cancelled = true;
-      clearTimeout(timer);
-      if (controlsRef.current) {
-        try {
-          controlsRef.current.stop();
-        } catch {
-          // ignore
-        }
-        controlsRef.current = null;
+      if (scanTimer) clearTimeout(scanTimer);
+      scanCanvas.width = 0;
+      scanCanvas.height = 0;
+      stopMediaTracks(ownedStream);
+      if (activeStreamRef.current === ownedStream) {
+        activeStreamRef.current = null;
       }
       const vid = videoRef.current;
-      if (vid && vid.srcObject) {
-        const stream = vid.srcObject as MediaStream;
-        stream.getTracks().forEach(t => t.stop());
+      if (vid && (!ownedStream || vid.srcObject === ownedStream)) {
         vid.srcObject = null;
       }
     };
-  }, [isCameraOpen, selectedDeviceId, applyQrScanResult]);
+  }, [
+    isCameraOpen,
+    cameraSessionSeq,
+    cameraError,
+    acquireCameraStream,
+    describeCameraError,
+    applyQrScanResult,
+    stopMediaTracks
+  ]);
 
   const handleToggleTorch = async () => {
     try {
       const vid = videoRef.current;
-      const stream = vid?.srcObject as MediaStream | null;
+      const stream = (vid?.srcObject as MediaStream | null) || activeStreamRef.current;
       const track = stream?.getVideoTracks()?.[0];
       if (!track) return;
       const next = !torchOn;
@@ -384,23 +648,147 @@ export const ShipmentQrTab: React.FC<ShipmentQrTabProps> = ({
     }
   };
 
-  const handleQrImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const url = URL.createObjectURL(file);
+  const processBatchPhotoFiles = useCallback(async (fileList: FileList | File[]) => {
+    const rawFiles = Array.from(fileList);
+    const imageFiles = rawFiles.filter(
+      f =>
+        f.type.startsWith('image/') ||
+        /\.(png|jpe?g|webp|gif|bmp|heic|heif)$/i.test(f.name)
+    );
+    if (imageFiles.length === 0) return;
+
+    // Cancel any previous running batch safely
+    batchAbortRef.current?.abort();
+    const controller = new AbortController();
+    batchAbortRef.current = controller;
+
+    const total = imageFiles.length;
+    const startTs = performance.now();
+
+    setShowBatchDetails(false);
+    setBatchSummary(null);
+    setBatchProgress({
+      completed: 0,
+      total,
+      newlyMatched: 0,
+      duplicates: 0,
+      elapsedMs: 0
+    });
+
+    let pendingChunk: Array<{ fileName: string; payloads: string[] }> = [];
+    let totalNewlyMatched = 0;
+    let totalDuplicates = 0;
+    const allNotFound: Array<{ fileName: string; payload: string }> = [];
+    const allUnreadable: string[] = [];
+    const allFeedEntries: ScanFeedItem[] = [];
+    let lastFlushTs = performance.now();
+
+    const flushChunk = () => {
+      if (pendingChunk.length === 0) return;
+      const chunkToApply = pendingChunk;
+      pendingChunk = [];
+
+      const matchRes = applyBatchQrMatches(rowsRef.current, chunkToApply, {
+        activeShipmentNo: activeShipmentNoRef.current,
+        defaultShipmentNo: defaultShipmentNoRef.current,
+        syncIndexToShipmentNo: syncIndexToShipmentNoRef.current
+      });
+
+      if (matchRes.updatedRows !== rowsRef.current) {
+        rowsRef.current = matchRes.updatedRows;
+        onChangeRowsRef.current(matchRes.updatedRows);
+      }
+
+      totalNewlyMatched += matchRes.newlyMatchedBags;
+      totalDuplicates += matchRes.alreadyShippedBags;
+      allNotFound.push(...matchRes.notFoundItems);
+      allUnreadable.push(...matchRes.unreadableFiles);
+      if (matchRes.feedEntries.length > 0) {
+        allFeedEntries.push(...matchRes.feedEntries);
+      }
+    };
+
     try {
-      const reader = new BrowserQRCodeReader();
-      const result = await reader.decodeFromImageUrl(url);
-      applyQrScanResult(result.getText());
-    } catch {
-      playScanBeep(false);
-      const msg = 'QR-код на фото не распознан. Попробуйте более чёткий снимок.';
+      await runConcurrentBatchImageQrScan(imageFiles, {
+        signal: controller.signal,
+        onProgress: (decoded, completed) => {
+          pendingChunk.push({ fileName: decoded.fileName, payloads: decoded.payloads });
+          const now = performance.now();
+          if (pendingChunk.length >= 12 || now - lastFlushTs >= 250 || completed === total) {
+            flushChunk();
+            lastFlushTs = now;
+            setBatchProgress({
+              completed,
+              total,
+              newlyMatched: totalNewlyMatched,
+              duplicates: totalDuplicates,
+              elapsedMs: Math.round(now - startTs)
+            });
+          }
+        }
+      });
+
+      flushChunk();
+      const elapsedMs = Math.round(performance.now() - startTs);
+      const cancelled = controller.signal.aborted;
+
+      if (allFeedEntries.length > 0) {
+        setRecentScans(prev => {
+          const merged = [...allFeedEntries.reverse(), ...prev];
+          const seen = new Set<string>();
+          return merged.filter(item => {
+            if (seen.has(item.bagUid)) return false;
+            seen.add(item.bagUid);
+            return true;
+          }).slice(0, 12);
+        });
+      }
+
+      setBatchProgress(null);
+      setBatchSummary({
+        total,
+        newlyMatched: totalNewlyMatched,
+        duplicates: totalDuplicates,
+        notFound: allNotFound,
+        unreadable: allUnreadable,
+        elapsedMs,
+        cancelled
+      });
+
+      playScanBeep(totalNewlyMatched > 0 || totalDuplicates > 0);
+
+      const secText = (elapsedMs / 1000).toFixed(1);
+      const summaryMsg = cancelled
+        ? `Пакетное сканирование остановлено (${secText} с): отмечено ${totalNewlyMatched} тар.`
+        : `Обработано ${total} фото за ${secText} с: отмечено ${totalNewlyMatched} тар` +
+          (totalDuplicates > 0 ? `, повторных: ${totalDuplicates}` : '') +
+          (allNotFound.length > 0 ? `, не найдено в списке: ${allNotFound.length}` : '') +
+          (allUnreadable.length > 0 ? `, без QR: ${allUnreadable.length}` : '');
+
+      setLastScannedBanner({
+        ok: totalNewlyMatched > 0 || totalDuplicates > 0,
+        text: summaryMsg
+      });
+      onNoticeRef.current(summaryMsg);
+    } catch (err) {
+      console.error(err);
+      setBatchProgress(null);
+      const msg = 'Ошибка при пакетном чтении фото QR-кодов.';
       setLastScannedBanner({ ok: false, text: msg });
-      onNotice(msg);
+      onNoticeRef.current(msg);
     } finally {
-      URL.revokeObjectURL(url);
-      e.target.value = '';
+      if (batchAbortRef.current === controller) {
+        batchAbortRef.current = null;
+      }
     }
+  }, []);
+
+  const handleQrImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    const copied = Array.from(files);
+    e.target.value = '';
+    await processBatchPhotoFiles(copied);
   };
 
   const handleToggleBagSelection = (row: PackingListRow) => {
@@ -621,8 +1009,27 @@ export const ShipmentQrTab: React.FC<ShipmentQrTabProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Панель QR-сканирования (Телефон / USB / Bluetooth 2D-сканер) */}
-      <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+      {/* Панель QR-сканирования (Телефон / USB / Bluetooth 2D-сканер / Пакет до 200+ фото) */}
+      <div
+        className={`bg-slate-900 border rounded-xl p-4 space-y-3 transition-colors ${
+          isDraggingFiles ? 'border-sky-400 bg-sky-950/30' : 'border-slate-800'
+        }`}
+        onDragOver={e => {
+          e.preventDefault();
+          if (!isDraggingFiles) setIsDraggingFiles(true);
+        }}
+        onDragLeave={e => {
+          if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+          setIsDraggingFiles(false);
+        }}
+        onDrop={e => {
+          e.preventDefault();
+          setIsDraggingFiles(false);
+          if (e.dataTransfer?.files?.length) {
+            void processBatchPhotoFiles(e.dataTransfer.files);
+          }
+        }}
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="flex items-center gap-2 text-sm font-bold text-white">
@@ -638,7 +1045,7 @@ export const ShipmentQrTab: React.FC<ShipmentQrTabProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => (isCameraOpen ? stopCamera() : setIsCameraOpen(true))}
+              onClick={() => (isCameraOpen ? stopCamera() : void handleOpenCamera())}
               className={`px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
                 isCameraOpen
                   ? 'bg-rose-600 hover:bg-rose-500 text-white'
@@ -653,17 +1060,27 @@ export const ShipmentQrTab: React.FC<ShipmentQrTabProps> = ({
               ref={qrImageInputRef}
               type="file"
               accept="image/*"
-              capture="environment"
+              multiple
               onChange={handleQrImageUpload}
               className="hidden"
             />
             <button
               type="button"
+              disabled={Boolean(batchProgress)}
               onClick={() => qrImageInputRef.current?.click()}
-              className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              className="px-3.5 py-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-50 text-amber-200 border border-amber-400/40 text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              title="Выберите от 1 до 200+ фото с QR-кодами сразу — система распознает их в многопоточном режиме"
             >
-              <ImageIcon className="w-3.5 h-3.5 text-amber-400" />
-              <span>С фото</span>
+              {batchProgress ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-300" />
+              ) : (
+                <Upload className="w-3.5 h-3.5 text-amber-300" />
+              )}
+              <span>
+                {batchProgress
+                  ? `Чтение ${batchProgress.completed}/${batchProgress.total}...`
+                  : 'Загрузить фото (до 200+)'}
+              </span>
             </button>
           </div>
         </div>
@@ -769,6 +1186,107 @@ export const ShipmentQrTab: React.FC<ShipmentQrTabProps> = ({
           </div>
         )}
 
+        {/* Прогресс и результаты пакетного сканирования 200+ фото */}
+        {batchProgress && (
+          <div className="bg-slate-950 border border-amber-500/40 rounded-xl p-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 font-bold text-amber-200">
+                <Loader2 className="w-4 h-4 animate-spin text-amber-400" />
+                <span>
+                  Быстрое чтение фото: {batchProgress.completed} / {batchProgress.total} (
+                  {Math.round((batchProgress.completed / Math.max(1, batchProgress.total)) * 100)}%)
+                </span>
+              </div>
+              <div className="flex items-center gap-3">
+                <span className="text-[11px] font-mono text-emerald-300">
+                  Отмечено: {batchProgress.newlyMatched} · Повтор: {batchProgress.duplicates} ·{' '}
+                  {(batchProgress.elapsedMs / 1000).toFixed(1)} с
+                </span>
+                <button
+                  type="button"
+                  onClick={() => batchAbortRef.current?.abort()}
+                  className="px-2.5 py-1 rounded bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/40 text-rose-200 text-[11px] font-bold cursor-pointer"
+                >
+                  Отмена
+                </button>
+              </div>
+            </div>
+            <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-amber-400 to-emerald-400 transition-all duration-150"
+                style={{
+                  width: `${Math.min(100, Math.round((batchProgress.completed / Math.max(1, batchProgress.total)) * 100))}%`
+                }}
+              />
+            </div>
+          </div>
+        )}
+
+        {batchSummary && !batchProgress && (
+          <div className="bg-slate-950 border border-slate-700 rounded-xl p-3 space-y-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <ImageIcon className="w-4 h-4 text-amber-400" />
+                <span className="font-bold text-white">
+                  Пакет: {batchSummary.total} фото за {(batchSummary.elapsedMs / 1000).toFixed(2)} с
+                </span>
+                <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono font-bold">
+                  +{batchSummary.newlyMatched} отмечено
+                </span>
+                {batchSummary.duplicates > 0 && (
+                  <span className="px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 font-mono">
+                    Повтор: {batchSummary.duplicates}
+                  </span>
+                )}
+                {batchSummary.notFound.length > 0 && (
+                  <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-mono">
+                    Нет в листе: {batchSummary.notFound.length}
+                  </span>
+                )}
+                {batchSummary.unreadable.length > 0 && (
+                  <span className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 font-mono">
+                    QR не найден: {batchSummary.unreadable.length}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                {(batchSummary.notFound.length > 0 || batchSummary.unreadable.length > 0) && (
+                  <button
+                    type="button"
+                    onClick={() => setShowBatchDetails(v => !v)}
+                    className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold cursor-pointer"
+                  >
+                    {showBatchDetails ? 'Скрыть список' : 'Показать нераспознанные'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setBatchSummary(null)}
+                  className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
+                  title="Закрыть сводку"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {showBatchDetails && (batchSummary.notFound.length > 0 || batchSummary.unreadable.length > 0) && (
+              <div className="max-h-36 overflow-y-auto bg-slate-900/80 border border-slate-800 rounded-lg p-2 space-y-1 text-[11px] font-mono">
+                {batchSummary.notFound.map((nf, i) => (
+                  <div key={`nf-${i}`} className="text-amber-300">
+                    [Нет в списке] {nf.fileName} → {nf.payload}
+                  </div>
+                ))}
+                {batchSummary.unreadable.map((fileName, i) => (
+                  <div key={`ur-${i}`} className="text-rose-300">
+                    [QR не распознан] {fileName}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Живое окно камеры телефона / веб-камеры */}
         {isCameraOpen && (
           <div className="mt-2 bg-slate-950 border border-slate-700 rounded-xl p-3 flex flex-col items-center gap-2.5 relative">
@@ -781,7 +1299,11 @@ export const ShipmentQrTab: React.FC<ShipmentQrTabProps> = ({
                 {videoDevices.length > 1 && (
                   <select
                     value={selectedDeviceId}
-                    onChange={e => setSelectedDeviceId(e.target.value)}
+                    onChange={e => {
+                      const nextId = e.target.value;
+                      setSelectedDeviceId(nextId);
+                      void handleOpenCamera(nextId);
+                    }}
                     className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-[11px] text-slate-200 focus:outline-none focus:border-sky-500"
                   >
                     {videoDevices.map((dev, idx) => (
@@ -819,15 +1341,45 @@ export const ShipmentQrTab: React.FC<ShipmentQrTabProps> = ({
             </button>
 
             {cameraError ? (
-              <div className="text-xs text-rose-400 py-4 text-center max-w-md">{cameraError}</div>
+              <div className="py-4 text-center max-w-lg space-y-3">
+                <div className="text-xs text-rose-400 leading-relaxed">{cameraError}</div>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenCamera()}
+                    className="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Повторить запрос камеры</span>
+                  </button>
+                  {cameraPermissionBlocked && typeof window !== 'undefined' && (
+                    <a
+                      href={window.location.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-sky-300 text-xs font-bold flex items-center gap-1.5"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Открыть в новой вкладке</span>
+                    </a>
+                  )}
+                </div>
+              </div>
             ) : (
               <div className="relative w-full max-w-sm">
                 <video
                   ref={videoRef}
                   className="w-full rounded-lg border border-slate-700 bg-black aspect-video object-cover"
+                  autoPlay
                   muted
                   playsInline
                 />
+                {isCameraStarting && (
+                  <div className="absolute inset-0 flex items-center justify-center bg-slate-950/70 rounded-lg text-xs text-sky-300 gap-2">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Запрос доступа к камере...</span>
+                  </div>
+                )}
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                   <div className="w-40 h-40 border-2 border-sky-400/80 rounded-xl shadow-[0_0_0_9999px_rgba(2,6,23,0.28)]" />
                 </div>

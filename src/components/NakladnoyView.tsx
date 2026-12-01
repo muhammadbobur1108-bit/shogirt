@@ -405,7 +405,6 @@ export default function NakladnoyView({
             <table class="doc-tbl">
               <thead>
                 <tr>
-                  <th class="ta-c" style="width:46px">№</th>
                   <th>Заказ</th>
                   <th>Модель</th>
                   <th>Наименование</th>
@@ -417,7 +416,6 @@ export default function NakladnoyView({
                 ${summary
                   .map(
                     item => `<tr>
-                      <td class="ta-c mono bold">${escapeHtml(item.displayNo)}</td>
                       <td class="bold">${escapeHtml(item.orderNo)}</td>
                       <td>${escapeHtml(item.model)}</td>
                       <td>${escapeHtml(item.productName)}</td>
@@ -429,7 +427,7 @@ export default function NakladnoyView({
               </tbody>
               <tfoot>
                 <tr>
-                  <td colspan="5" class="ta-r">ИТОГО ПО ЦВЕТАМ И ЗАКАЗАМ:</td>
+                  <td colspan="4" class="ta-r">ИТОГО ПО ЦВЕТАМ И ЗАКАЗАМ:</td>
                   <td class="ta-r mono">${totalQty}</td>
                 </tr>
               </tfoot>

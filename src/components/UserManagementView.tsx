@@ -40,6 +40,8 @@ export const ALL_SYSTEM_TABS = [
   { id: 'buyurtmalar', nameUz: 'Zakazlar', nameRu: 'Заказы' },
   { id: 'nakladnoy', nameUz: 'Nakladnoy', nameRu: 'Накладная' },
   { id: 'ombor_tekshiruvi', nameUz: 'Ombor tekshiruvi', nameRu: 'Проверка склада' },
+  { id: 'communications', nameUz: 'Aloqa (Communications)', nameRu: 'Коммуникации' },
+  { id: 'workspace', nameUz: 'Google Workspace', nameRu: 'Google Workspace' },
   { id: 'settings', nameUz: 'Sozlamalar', nameRu: 'Настройки' }
 ];
 
@@ -69,7 +71,7 @@ export default function UserManagementView({
   const [phone, setPhone] = useState('');
   const [pin, setPin] = useState('');
   const [selectedTabs, setSelectedTabs] = useState<string[]>([
-    'home', 'buyurtmalar', 'nakladnoy', 'ombor_tekshiruvi', 'settings'
+    'home', 'buyurtmalar', 'nakladnoy', 'ombor_tekshiruvi', 'communications', 'workspace', 'settings'
   ]);
 
   const [showPins, setShowPins] = useState<{ [userId: string]: boolean }>({});

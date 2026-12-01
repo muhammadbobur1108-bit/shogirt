@@ -9,10 +9,6 @@ import {
   Sun,
   Megaphone,
   PartyPopper,
-  QrCode,
-  Printer,
-  Layers,
-  ShieldCheck,
   ClipboardCheck
 } from 'lucide-react';
 import { AppUser } from '../types';
@@ -110,16 +106,6 @@ export default function HomeView({
                 )}
               </div>
 
-              {canAccessSettings && (
-                <button
-                  type="button"
-                  onClick={() => onNavigateToTab('settings')}
-                  className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
-                >
-                  <SettingsIcon className="w-3.5 h-3.5 text-amber-300" />
-                  <span>{lang === 'uz' ? "E'lon va fonni sozlash" : 'Объявление и фон в настройках'}</span>
-                </button>
-              )}
             </div>
 
             <h1 className="text-2xl sm:text-4xl lg:text-5xl font-black uppercase tracking-wide text-white leading-tight drop-shadow-md">
@@ -172,21 +158,6 @@ export default function HomeView({
                     </span>
                   )}
                 </div>
-                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-                  {lang === 'uz'
-                    ? "Excel ko'rinishidagi qulay jadval orqali zakaz soni, o'lchamlar va bosqichlarni kiritish, import va eksport, bosmaga chiqarish."
-                    : 'Удобная Excel-таблица для ввода заказов и размеров, импорт и выгрузка в Excel, контроль этапов и печать на A4 или термопринтер.'}
-                </p>
-                <ul className="space-y-1.5 text-xs text-slate-300">
-                  <li className="flex items-center gap-2">
-                    <Layers className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                    <span>{lang === 'uz' ? "Excel jadval ko'rinishida tezkor kiritish" : 'Быстрый ввод в таблице Excel и мониторинг'}</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <Printer className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                    <span>{lang === 'uz' ? 'Printerga bevosita chiqarish' : 'Печать напрямую на принтер устройства'}</span>
-                  </li>
-                </ul>
               </div>
               <button
                 type="button"
@@ -205,21 +176,6 @@ export default function HomeView({
                   <FileSpreadsheet className="w-5 h-5" />
                 </div>
                 <h3 className="text-lg font-black text-white">Накладная</h3>
-                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-                  {lang === 'uz'
-                    ? "Qop va qutilar hisobi, har bir tara uchun QR-kod yaratish, kamera yoki 2D-skaner bilan yuklash va nakladnoy shakllantirish."
-                    : 'Учёт мешков и коробок в упаковочном листе, генерация уникальных QR-кодов на каждую тару, сканирование и формирование накладных.'}
-                </p>
-                <ul className="space-y-1.5 text-xs text-slate-300">
-                  <li className="flex items-center gap-2">
-                    <QrCode className="w-3.5 h-3.5 text-sky-300 shrink-0" />
-                    <span>{lang === 'uz' ? 'A4 varaqda QR-yorliqlar va skaner' : 'QR-маркировка по 2 шт. на лист A4 и сканер отгрузки'}</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <ShieldCheck className="w-3.5 h-3.5 text-sky-300 shrink-0" />
-                    <span>{lang === 'uz' ? "Brak farqi bo'lsa bosmani avtomatik bloklash" : 'Автоблокировка печати при расхождении брака'}</span>
-                  </li>
-                </ul>
               </div>
               <button
                 type="button"
@@ -238,21 +194,6 @@ export default function HomeView({
                   <ClipboardCheck className="w-5 h-5" />
                 </div>
                 <h3 className="text-lg font-black text-white">Ombor tekshiruvi</h3>
-                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-                  {lang === 'uz'
-                    ? "Склад va Опции ma'lumotlarini solishtirish, kirill/probel/sana/qisqartma xatolarini avtomatik aniqlash va hisobot yuklash."
-                    : 'Сверка данных склада и эталонов (Опции), выявление ошибок кириллицы, пробелов, дат и выгрузка отчётов в Excel и PDF.'}
-                </p>
-                <ul className="space-y-1.5 text-xs text-slate-300">
-                  <li className="flex items-center gap-2">
-                    <FileSpreadsheet className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
-                    <span>{lang === 'uz' ? "15 000+ qatorli tezkor jadval va Ctrl+V" : 'Таблица на 15 000+ строк и вставка Ctrl+V'}</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <ShieldCheck className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
-                    <span>{lang === 'uz' ? "Инфо проверка va PDF/Excel eksport" : 'Сводка Инфо проверка и экспорт PDF/Excel'}</span>
-                  </li>
-                </ul>
               </div>
               <button
                 type="button"
@@ -271,21 +212,6 @@ export default function HomeView({
                   <SettingsIcon className="w-5 h-5" />
                 </div>
                 <h3 className="text-lg font-black text-white">{lang === 'uz' ? 'Sozlamalar va xodimlar' : 'Настройки и персонал'}</h3>
-                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-                  {lang === 'uz'
-                    ? "Bayram tabriklari, 4 fasl va vaqtga moslashuvchi tabiat manzaralari, ob-havo effektlari hamda xodimlar ruxsati."
-                    : 'Публикация поздравлений, выбор 4 сезонов и пейзажей для всей системы с автосменой по времени, а также управление доступом.'}
-                </p>
-                <ul className="space-y-1.5 text-xs text-slate-300">
-                  <li className="flex items-center gap-2">
-                    <Megaphone className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
-                    <span>{lang === 'uz' ? "E'lonlar, 4 fasl va tizim manzaralari" : '4 сезона, природные пейзажи и погода системы'}</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
-                    <span>{lang === 'uz' ? 'Zaxira eksport va kirish huquqlari' : 'Резервный экспорт базы данных и управление доступом'}</span>
-                  </li>
-                </ul>
               </div>
               {canAccessSettings ? (
                 <button

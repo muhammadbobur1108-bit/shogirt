@@ -48,6 +48,7 @@ interface OrdersFoldersViewProps {
   onRequestDeleteRow: (row: FactoryLedgerRow) => void;
   onSaveAll: () => void;
   onNotice: (msg: string) => void;
+  onGenerateGoogleDocReport?: (orderNo: string) => void;
   lang: Language;
 }
 
@@ -81,6 +82,7 @@ export default function OrdersFoldersView({
   onRequestDeleteRow,
   onSaveAll,
   onNotice,
+  onGenerateGoogleDocReport,
   lang
 }: OrdersFoldersViewProps) {
   const isUz = lang === 'uz';
@@ -487,6 +489,22 @@ export default function OrdersFoldersView({
               <FileText className="w-3.5 h-3.5" />
               <span>{isUz ? 'Zakaz PDF' : 'PDF заказа'}</span>
             </button>
+
+            {onGenerateGoogleDocReport && (
+              <button
+                type="button"
+                onClick={() => onGenerateGoogleDocReport(openedOrderNo)}
+                className="px-3 py-2 bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-white font-black rounded-xl text-xs flex items-center gap-1.5 cursor-pointer shadow border border-cyan-400/40 whitespace-nowrap shrink-0"
+                title={
+                  isUz
+                    ? 'Ushbu buyurtma uchun o‘lcham matritsalari bilan Google Doc hisobot yaratish'
+                    : 'Создать официальный отчёт Google Doc с размерными матрицами'
+                }
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>Google Doc</span>
+              </button>
+            )}
 
             <button
               type="button"
