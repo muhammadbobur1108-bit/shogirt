@@ -1,4 +1,5 @@
 import { AppUser } from '../types';
+import { setSyncAuthToken } from './offlineSyncQueue';
 
 const TOKEN_KEY = 'chust_erp_auth_token';
 const USER_KEY = 'chust_erp_session_user';
@@ -20,6 +21,7 @@ export function setStoredAuthToken(token: string, rememberMe = false): void {
     } else {
       localStorage.removeItem(TOKEN_KEY);
     }
+    void setSyncAuthToken(token);
   } catch (e) {
     console.warn('Token storage error:', e);
   }
@@ -31,6 +33,7 @@ export function clearStoredAuthToken(): void {
     localStorage.removeItem(TOKEN_KEY);
     sessionStorage.removeItem(USER_KEY);
     localStorage.removeItem(REMEMBERED_KEY);
+    void setSyncAuthToken(null);
   } catch (e) {
     console.warn('Token removal error:', e);
   }
@@ -62,6 +65,10 @@ export interface LoginResponse {
 
 export async function checkCurrentSession(): Promise<AuthMeResponse> {
   try {
+    const existingToken = getStoredAuthToken();
+    if (existingToken) {
+      void setSyncAuthToken(existingToken);
+    }
     const headers = getAuthHeaders();
     const resp = await fetch('/api/auth/me', {
       method: 'GET',

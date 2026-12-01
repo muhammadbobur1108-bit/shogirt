@@ -12,6 +12,8 @@ import {
 } from '../types';
 import UserManagementView from './UserManagementView';
 import HistoryView from './HistoryView';
+import DesktopExeSettingsPanel from './DesktopExeSettingsPanel';
+import SupabaseSyncSettingsCard from './SupabaseSyncSettingsCard';
 import { 
   Settings, 
   Users, 
@@ -53,7 +55,8 @@ import {
   Moon,
   Mountain,
   Trees,
-  Lock
+  Lock,
+  Laptop
 } from 'lucide-react';
 import { getDeletePassword, saveDeletePassword } from '../lib/ordersSizeStore';
 import { WeatherEffect } from './WeatherOverlay';
@@ -130,8 +133,8 @@ export default function SettingsView({
 }: SettingsViewProps) {
   const t = TRANSLATIONS[lang];
 
-  // Active sub-tab inside Settings: announcements, history, users, export, general, data
-  const [activeSubTab, setActiveSubTab] = useState<'announcements' | 'history' | 'users' | 'export' | 'general' | 'data'>('announcements');
+  // Active sub-tab inside Settings: announcements, history, users, export, general, data, desktop
+  const [activeSubTab, setActiveSubTab] = useState<'announcements' | 'history' | 'users' | 'export' | 'general' | 'data' | 'desktop'>('announcements');
   const [homeConfigForm, setHomeConfigForm] = useState<HomeAnnouncementConfig>(() => loadHomeConfig());
   const [confirmResetStep, setConfirmResetStep] = useState<boolean>(false);
   const [deletePassDraft, setDeletePassDraft] = useState<string>('');
@@ -175,6 +178,7 @@ export default function SettingsView({
       tabExport: "Маълумотлар Экспорти (JSON)",
       tabGeneral: "Тил ва Асосий созламалар",
       tabData: "Маълумотлар базаси ва Заҳира",
+      tabDesktop: "Компьютер (.EXE) ва Янгилаш",
       exportHeaderTitle: "Ҳар бир бўлим бўйича маълумотлар экспорти (JSON)",
       exportHeaderDesc: "Тизимдаги барча бўлимлар маълумотларини алоҳида ёки тўлиқ JSON файл форматида юклаб олинг ва архивда сақланг.",
       exportFullBtn: "Барча бўлимларни битта тўлиқ JSON файлда юклаш",
@@ -201,6 +205,7 @@ export default function SettingsView({
       tabExport: "Экспорт данных (JSON)",
       tabGeneral: "Язык и Основные параметры",
       tabData: "База данных и Резерв",
+      tabDesktop: "Компьютер (.EXE) и Обновления",
       exportHeaderTitle: "Экспорт данных по каждому разделу (JSON)",
       exportHeaderDesc: "Скачивайте данные активных разделов системы по отдельности или единым полным JSON-файлом для резервного хранения.",
       exportFullBtn: "Скачать все разделы единым файлом JSON",
@@ -526,6 +531,20 @@ export default function SettingsView({
           >
             <Database className="w-3.5 h-3.5" />
             <span>{setT.tabData}</span>
+          </button>
+
+          {/* Desktop (.EXE) & Updates Tab */}
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('desktop')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+              activeSubTab === 'desktop'
+                ? 'bg-cyan-500 text-slate-950 font-black shadow-md'
+                : 'text-cyan-300 hover:text-white hover:bg-slate-800'
+            }`}
+          >
+            <Laptop className="w-3.5 h-3.5" />
+            <span>{setT.tabDesktop}</span>
           </button>
         </div>
       </div>
@@ -1169,6 +1188,9 @@ export default function SettingsView({
       {activeSubTab === 'data' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">
           
+          {/* Supabase Background Sync Card */}
+          <SupabaseSyncSettingsCard lang={lang} onShowToast={showToast} />
+
           {/* Backup */}
           <div className="bg-[#111827] border border-slate-800 p-5 rounded-2xl shadow-xl space-y-4">
             <div className="flex items-center justify-between">
@@ -1264,6 +1286,11 @@ export default function SettingsView({
           </div>
 
         </div>
+      )}
+
+      {/* 2.E: DESKTOP (.EXE) & UPDATES SUB-TAB */}
+      {activeSubTab === 'desktop' && (
+        <DesktopExeSettingsPanel lang={lang} onShowToast={showToast} />
       )}
 
       {/* 3. JSON PREVIEW MODAL */}

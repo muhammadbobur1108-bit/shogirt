@@ -37,7 +37,10 @@ import SettingsView from './components/SettingsView';
 import LoginView from './components/LoginView';
 import TexLogo from './components/TexLogo';
 import NotificationCenter from './components/NotificationCenter';
+import OfflineIndicator from './components/OfflineIndicator';
+import SyncStatusControl from './components/SyncStatusControl';
 import { checkCurrentSession, logoutUser, getAuthHeaders } from './lib/authClient';
+import { enqueueOfflineChange } from './lib/offlineSyncQueue';
 import {
   FactoryLedgerRow,
   OrderSizeMatrix,
@@ -163,6 +166,12 @@ export default function App() {
     setBoxes(updatedBoxes);
     try {
       localStorage.setItem('tex_erp_warehouse_boxes', JSON.stringify(updatedBoxes));
+      void enqueueOfflineChange({
+        entityType: 'warehouse',
+        action: 'upsert',
+        summary: `Ombor qutilari (${updatedBoxes.length} ta)`,
+        payload: { count: updatedBoxes.length, updatedAt: new Date().toISOString() },
+      });
     } catch (e) {
       console.warn('Failed to save warehouse boxes:', e);
     }
@@ -880,6 +889,9 @@ export default function App() {
               </button>
             </div>
 
+            {/* Supabase Background Sync Button */}
+            <SyncStatusControl lang={lang} onSyncNotify={addNotification} />
+
             {/* Notification Center */}
             <NotificationCenter 
               notifications={notifications}
@@ -1218,6 +1230,7 @@ export default function App() {
           )
         }
       />
+      <OfflineIndicator lang={lang} onSyncNotify={addNotification} />
     </div>
   );
 }

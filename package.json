@@ -1,15 +1,55 @@
 {
-  "name": "react-example",
+  "name": "shogirt-erp",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.2.0",
+  "description": "Shogirt ERP — To'qimachilik va tikuvchilik ishlab chiqarish boshqaruv tizimi",
+  "main": "electron/main.cjs",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
     "build": "vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs",
     "start": "node dist/server.cjs",
-    "clean": "rm -rf dist server.js",
+    "desktop:dir": "npm run build && electron-builder --dir",
+    "desktop:pack": "electron-builder --win",
+    "desktop:build": "npm run build && electron-builder --win",
+    "clean": "rm -rf dist release server.js",
     "lint": "tsc --noEmit",
     "test": "vitest run"
+  },
+  "build": {
+    "appId": "uz.chusttextile.shogirterp",
+    "productName": "Shogirt ERP",
+    "asar": false,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "public/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "public/desktop-icon.png",
+      "artifactName": "Shogirt-ERP-${version}-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Shogirt ERP"
+    }
   },
   "dependencies": {
     "@google/genai": "^3.6.1",
@@ -32,6 +72,7 @@
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.9",
     "jsqr": "^1.4.0",
+    "jszip": "^3.10.2",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",
     "pdf-lib": "^1.17.1",
@@ -41,6 +82,7 @@
     "recharts": "^3.10.0",
     "tesseract.js": "^7.0.0",
     "vite": "^6.2.3",
+    "vite-plugin-pwa": "^2.0.0",
     "vitest": "^5.1.1",
     "xlsx": "^0.18.5",
     "zod": "^4.6.7"

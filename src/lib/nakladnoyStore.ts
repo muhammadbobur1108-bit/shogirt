@@ -2,6 +2,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { FactoryLedgerRow, OrderSizeMatrix } from './ordersSizeStore';
 import { PrintPreviewPayload, escapeHtml } from './printBridge';
+import { enqueueOfflineChange } from './offlineSyncQueue';
 
 export interface PackingListRow {
   id: string;
@@ -263,6 +264,12 @@ export function loadPackingRows(): PackingListRow[] {
 export function savePackingRows(rows: PackingListRow[]): void {
   try {
     localStorage.setItem(NAKLADNOY_STORAGE_KEYS.PACKING_ROWS, JSON.stringify(rows));
+    void enqueueOfflineChange({
+      entityType: 'nakladnoy',
+      action: 'upsert',
+      summary: `Qoplar va upakovka (${rows.length} ta yozuv)`,
+      payload: { packingCount: rows.length, updatedAt: new Date().toISOString() },
+    });
   } catch {
     // ignore
   }
@@ -284,6 +291,12 @@ export function loadSavedWaybills(): WaybillDocument[] {
 export function saveWaybills(list: WaybillDocument[]): void {
   try {
     localStorage.setItem(NAKLADNOY_STORAGE_KEYS.WAYBILLS, JSON.stringify(list));
+    void enqueueOfflineChange({
+      entityType: 'nakladnoy',
+      action: 'upsert',
+      summary: `Nakladnoy reyestri (${list.length} ta hujjat)`,
+      payload: { waybillsCount: list.length, updatedAt: new Date().toISOString() },
+    });
   } catch {
     // ignore
   }

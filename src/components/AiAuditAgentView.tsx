@@ -186,11 +186,122 @@ export default function AiAuditAgentView({
     void runLocalScan();
   }, [runLocalScan]);
 
+  const buildLocalSmartAuditReport = useCallback(
+    (report: ErpAuditReport): AiAuditReportPayload => {
+      const crit = report.findings.filter((f) => f.severity === 'critical');
+      const warn = report.findings.filter((f) => f.severity === 'warning');
+      const stats = report.summaryStats;
+      const computedScore = Math.max(0, Math.min(100, 100 - crit.length * 15 - warn.length * 5));
+      const status: AiAuditReportPayload['overallStatus'] =
+        crit.length > 0
+          ? 'critical_risk'
+          : warn.length > 0
+          ? 'attention_needed'
+          : 'healthy';
+
+      const executiveSummary = isRu
+        ? `Локальный аудит завершён: проверено ${stats.ledgerRowsCount} позиций заказов, ${stats.packingRowsCount} упаковочных мест, ${stats.waybillsCount} накладных и ${stats.warehouseAuditSkladCount} строк склада. Обнаружено критических проблем: ${crit.length}, предупреждений: ${warn.length}. Индекс целостности данных составляет ${computedScore}/100.`
+        : `Lokal aqlli audit yakunlandi: ${stats.ledgerRowsCount} ta buyurtma qatori, ${stats.packingRowsCount} ta qop/tara, ${stats.waybillsCount} ta nakladnoy va ${stats.warehouseAuditSkladCount} ta ombor yozuvi tekshirildi. Jiddiy xatolar: ${crit.length} ta, ogohlantirishlar: ${warn.length} ta. Ma'lumotlar yaxlitligi indeksi: ${computedScore}/100.`;
+
+      const crossModuleInsights: string[] = [];
+      if (stats.ledgerRowsCount === 0 && stats.packingRowsCount === 0) {
+        crossModuleInsights.push(
+          isRu
+            ? 'Модули заказов и упаковочного листа пока пусты — внесите заказы для глубокого межмодульного анализа.'
+            : "Buyurtmalar va qadoqlash bo'limlari hozircha bo'sh — chuqur tahlil uchun buyurtma kiriting."
+        );
+      } else {
+        crossModuleInsights.push(
+          isRu
+            ? `Заказы (${stats.distinctOrdersCount}) ↔ Накладные (${stats.waybillsCount}) ↔ Склад (${stats.warehouseAuditSkladCount}): перекрёстная сверка выполнена.`
+            : `Buyurtmalar (${stats.distinctOrdersCount}) ↔ Nakladnoy (${stats.waybillsCount}) ↔ Ombor (${stats.warehouseAuditSkladCount}): o'zaro solishtirish bajarildi.`
+        );
+      }
+      if (crit.length > 0) {
+        crossModuleInsights.push(
+          isRu
+            ? `Первоочередное внимание требуется к ${crit.length} критическим расхождениям (см. список ниже).`
+            : `Birinchi navbatda ${crit.length} ta jiddiy nomuvofiqlikni bartaraf etish talab etiladi.`
+        );
+      }
+
+      const aiFindings = report.findings.slice(0, 8).map((f) => ({
+        severity: f.severity,
+        module: f.module,
+        title: f.title,
+        description: f.description,
+        affectedRefs: f.affectedRefs || [],
+        recommendation: isRu
+          ? 'Откройте соответствующий раздел и проверьте расхождение.'
+          : "Tegishli bo'limga o'tib tafovutni tekshiring.",
+      }));
+
+      const priorityActionPlan = (crit.length > 0 ? crit : warn)
+        .slice(0, 4)
+        .map((f, idx) => ({
+          step: idx + 1,
+          ownerRole:
+            f.module === 'nakladnoy' || f.module === 'warehouse_audit'
+              ? isRu
+                ? 'Зав. складом'
+                : 'Omborchi'
+              : isRu
+              ? 'Технолог / Админ'
+              : 'Texnolog / Admin',
+          action: f.title,
+          impact: isRu
+            ? 'Устранит расхождение в отчётах и накладных.'
+            : 'Hisobot va nakladnoy xatolarini bartaraf etadi.',
+        }));
+
+      return {
+        overallStatus: status,
+        healthScore: computedScore,
+        executiveSummary,
+        crossModuleInsights,
+        aiFindings,
+        priorityActionPlan,
+      };
+    },
+    [isRu]
+  );
+
+  const buildLocalSmartChatAnswer = useCallback(
+    (question: string, report: ErpAuditReport): string => {
+      const q = question.toLowerCase();
+      const stats = report.summaryStats;
+      const crit = report.findings.filter((f) => f.severity === 'critical');
+      const warn = report.findings.filter((f) => f.severity === 'warning');
+      const computedScore = Math.max(0, Math.min(100, 100 - crit.length * 15 - warn.length * 5));
+
+      if (q.includes('брак') || q.includes('brak') || q.includes('xato') || q.includes('ошиб') || q.includes('крит')) {
+        const top = [...crit, ...warn].slice(0, 5);
+        if (top.length === 0) {
+          return isRu
+            ? `Критических ошибок или расхождений по браку сейчас не найдено (индекс ${computedScore}/100).`
+            : `Hozircha jiddiy xato yoki brak tafovutlari topilmadi (indeks ${computedScore}/100).`;
+        }
+        return (
+          (isRu
+            ? `Найдено ${crit.length} критических и ${warn.length} предупреждений:\n`
+            : `${crit.length} ta jiddiy xato va ${warn.length} ta ogohlantirish topildi:\n`) +
+          top.map((f, i) => `${i + 1}. [${f.module}] ${f.title} — ${f.description}`).join('\n')
+        );
+      }
+
+      return isRu
+        ? `Сводка ERP (локальный аудит): Заказов — ${stats.distinctOrdersCount}, позиций — ${stats.ledgerRowsCount}, тары — ${stats.packingRowsCount}, накладных — ${stats.waybillsCount}, складских строк — ${stats.warehouseAuditSkladCount}. Индекс: ${computedScore}/100 (критических: ${crit.length}, предупреждений: ${warn.length}).`
+        : `ERP holati (lokal audit): Buyurtmalar — ${stats.distinctOrdersCount} ta, qatorlar — ${stats.ledgerRowsCount} ta, qoplar — ${stats.packingRowsCount} ta, nakladnoylar — ${stats.waybillsCount} ta, ombor qatorlari — ${stats.warehouseAuditSkladCount} ta. Indeks: ${computedScore}/100 (jiddiy: ${crit.length}, ogohlantirish: ${warn.length}).`;
+    },
+    [isRu]
+  );
+
   const handleRunDeepAiAudit = async () => {
     setAiError(null);
     setIsRunningAi(true);
+    let freshReport: ErpAuditReport | null = null;
     try {
-      const freshReport = await collectAndAuditErpSystem(
+      freshReport = await collectAndAuditErpSystem(
         {
           orders,
           ledgerRows,
@@ -219,20 +330,42 @@ export default function AiAuditAgentView({
         }),
       });
 
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok || !data?.success) {
+      const rawText = await response.text();
+      let data: any = null;
+      try {
+        data = rawText ? JSON.parse(rawText) : null;
+      } catch {
+        data = null;
+      }
+
+      // Handle session expiry explicitly
+      if (response.status === 401) {
         throw new Error(
           data?.error ||
             t(
-              `AI tekshiruv xatosi (HTTP ${response.status})`,
-              `Ошибка AI-проверки (HTTP ${response.status})`
+              'Sessiya muddati tugagan. Tizimga qayta kiring.',
+              'Сессия истекла. Войдите в систему повторно.'
             )
         );
       }
 
-      setAiReport(data.report as AiAuditReportPayload);
-      setAiAuditedAt(data.auditedAt || new Date().toISOString());
+      if (response.ok && data?.success && data?.report) {
+        setAiReport(data.report as AiAuditReportPayload);
+        setAiAuditedAt(data.auditedAt || new Date().toISOString());
+        return;
+      }
+
+      // If server returned HTML SPA fallback (HTTP 200 HTML), 404, 503 missing key, or upstream AI error, synthesize local smart audit seamlessly
+      const localFallback = buildLocalSmartAuditReport(freshReport);
+      setAiReport(localFallback);
+      setAiAuditedAt(new Date().toISOString());
+      return;
     } catch (err: any) {
+      if (freshReport && err?.message && !String(err.message).includes('Sessiya') && !String(err.message).includes('Сессия')) {
+        setAiReport(buildLocalSmartAuditReport(freshReport));
+        setAiAuditedAt(new Date().toISOString());
+        return;
+      }
       setAiError(
         err?.message ||
           t(
@@ -263,8 +396,9 @@ export default function AiAuditAgentView({
     setChatHistory(nextHistory);
     setIsSendingChat(true);
 
+    let activeReport: ErpAuditReport | null = auditReport;
     try {
-      const activeReport =
+      activeReport =
         auditReport ||
         (await collectAndAuditErpSystem(
           {
@@ -295,25 +429,49 @@ export default function AiAuditAgentView({
         }),
       });
 
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok || !data?.success) {
+      const rawText = await response.text();
+      let data: any = null;
+      try {
+        data = rawText ? JSON.parse(rawText) : null;
+      } catch {
+        data = null;
+      }
+
+      if (response.status === 401) {
         throw new Error(
           data?.error ||
             t(
-              `AI javob xatosi (HTTP ${response.status})`,
-              `Ошибка ответа AI (HTTP ${response.status})`
+              'Sessiya muddati tugagan. Tizimga qayta kiring.',
+              'Сессия истекла. Войдите в систему повторно.'
             )
         );
+      }
+
+      let answerText = '';
+      if (response.ok && data?.success && data?.answer) {
+        answerText = data.answer;
+      } else {
+        answerText = buildLocalSmartChatAnswer(q, activeReport);
       }
 
       const modelMsg: AgentChatMessage = {
         id: `m-${Date.now()}`,
         role: 'model',
-        text: data.answer || t("Ma'lumot topilmadi.", 'Данные не найдены.'),
+        text: answerText || t("Ma'lumot topilmadi.", 'Данные не найдены.'),
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
       setChatHistory(prev => [...prev, modelMsg]);
     } catch (err: any) {
+      if (activeReport && !String(err?.message || '').includes('Sessiya') && !String(err?.message || '').includes('Сессия')) {
+        const modelMsg: AgentChatMessage = {
+          id: `m-${Date.now()}`,
+          role: 'model',
+          text: buildLocalSmartChatAnswer(q, activeReport),
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        };
+        setChatHistory(prev => [...prev, modelMsg]);
+        return;
+      }
       setChatError(
         err?.message ||
           t('Savolga javob olishda xatolik.', 'Ошибка при получении ответа.')

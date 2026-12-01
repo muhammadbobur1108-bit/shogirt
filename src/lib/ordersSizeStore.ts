@@ -1,4 +1,5 @@
 import { Order } from '../types';
+import { enqueueOfflineChange } from './offlineSyncQueue';
 
 export interface FactoryLedgerRow {
   id: string;
@@ -406,7 +407,24 @@ export function ledgerRowsToAppOrders(
 }
 
 export function notifyOrdersStoreUpdated() {
-  window.dispatchEvent(new CustomEvent(TEX_ORDERS_UPDATED_EVENT));
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(TEX_ORDERS_UPDATED_EVENT));
+  }
+  try {
+    const rawRows =
+      typeof localStorage !== 'undefined'
+        ? localStorage.getItem(STORAGE_ROWS_KEY)
+        : null;
+    const rowsCount = rawRows ? (JSON.parse(rawRows) as unknown[]).length : 0;
+    void enqueueOfflineChange({
+      entityType: 'orders',
+      action: 'upsert',
+      summary: `Buyurtmalar va o'lchamlar (${rowsCount} qator)`,
+      payload: { rowsCount, updatedAt: new Date().toISOString() },
+    });
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export const STORAGE_DELETE_PASS_KEY = 'chust_erp_delete_password';

@@ -1,9 +1,17 @@
 import express from "express";
+import fs from "fs";
 import path from "path";
 import crypto from "crypto";
 import cookieParser from "cookie-parser";
 import dotenv from "dotenv";
+import JSZip from "jszip";
 import { Type, ThinkingLevel } from "@google/genai";
+import {
+  buildWindowsBuildExeBat,
+  buildWindowsLauncherBat,
+  buildWindowsStartLocalBat,
+  sanitizeDesktopAppUrl,
+} from "./src/lib/desktopHelper";
 
 dotenv.config();
 
@@ -888,97 +896,146 @@ STRICT RULES:
         : [],
     };
 
-    const response = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
-      contents: `Analyze this complete Shogirt ERP data snapshot and deterministic rule scan:\n\n${JSON.stringify(
-        auditPromptPayload
-      )}`,
-      config: {
-        systemInstruction,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            overallStatus: {
-              type: Type.STRING,
-              description: "One of: healthy, attention_needed, critical_risk",
-            },
-            healthScore: {
-              type: Type.INTEGER,
-              description: "Data integrity score from 0 to 100 calculated from error density and severity",
-            },
-            executiveSummary: {
-              type: Type.STRING,
-              description: "Concise 3-4 sentence overall audit assessment of all ERP modules",
-            },
-            crossModuleInsights: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-              description: "Key cross-module correlations or bottlenecks discovered",
-            },
-            aiFindings: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  severity: { type: Type.STRING, description: "critical, warning, or info" },
-                  module: {
-                    type: Type.STRING,
-                    description:
-                      "orders, size_matrix, nakladnoy, warehouse_audit, inventory, defects, print, users, customers, or sync",
-                  },
-                  title: { type: Type.STRING },
-                  description: { type: Type.STRING },
-                  affectedRefs: {
-                    type: Type.ARRAY,
-                    items: { type: Type.STRING },
-                  },
-                  recommendation: { type: Type.STRING },
-                },
-                required: ["severity", "module", "title", "description", "affectedRefs", "recommendation"],
+    let response: any = null;
+    let activeAuditModel = "gemini-2.5-flash";
+    const auditSchema = {
+      type: Type.OBJECT,
+      properties: {
+        overallStatus: {
+          type: Type.STRING,
+          description: "One of: healthy, attention_needed, critical_risk",
+        },
+        healthScore: {
+          type: Type.INTEGER,
+          description: "Data integrity score from 0 to 100 calculated from error density and severity",
+        },
+        executiveSummary: {
+          type: Type.STRING,
+          description: "Concise 3-4 sentence overall audit assessment of all ERP modules",
+        },
+        crossModuleInsights: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
+          description: "Key cross-module correlations or bottlenecks discovered",
+        },
+        aiFindings: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              severity: { type: Type.STRING, description: "critical, warning, or info" },
+              module: {
+                type: Type.STRING,
+                description:
+                  "orders, size_matrix, nakladnoy, warehouse_audit, inventory, defects, print, users, customers, or sync",
               },
-            },
-            priorityActionPlan: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  step: { type: Type.INTEGER },
-                  ownerRole: { type: Type.STRING },
-                  action: { type: Type.STRING },
-                  impact: { type: Type.STRING },
-                },
-                required: ["step", "ownerRole", "action", "impact"],
+              title: { type: Type.STRING },
+              description: { type: Type.STRING },
+              affectedRefs: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
               },
+              recommendation: { type: Type.STRING },
             },
+            required: ["severity", "module", "title", "description", "affectedRefs", "recommendation"],
           },
-          required: [
-            "overallStatus",
-            "healthScore",
-            "executiveSummary",
-            "crossModuleInsights",
-            "aiFindings",
-            "priorityActionPlan",
-          ],
+        },
+        priorityActionPlan: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              step: { type: Type.INTEGER },
+              ownerRole: { type: Type.STRING },
+              action: { type: Type.STRING },
+              impact: { type: Type.STRING },
+            },
+            required: ["step", "ownerRole", "action", "impact"],
+          },
         },
       },
-    });
+      required: [
+        "overallStatus",
+        "healthScore",
+        "executiveSummary",
+        "crossModuleInsights",
+        "aiFindings",
+        "priorityActionPlan",
+      ],
+    };
+
+    const promptText = `Analyze this complete Shogirt ERP data snapshot and deterministic rule scan:\n\n${JSON.stringify(
+      auditPromptPayload
+    )}`;
+
+    const withModelTimeout = <T>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
+      Promise.race([
+        promise,
+        new Promise<T>((_, reject) =>
+          setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms)
+        ),
+      ]);
+
+    const candidateModels = ["gemini-4-hydrogen", "gemini-2.5-flash", "gemini-flash-latest"];
+    let lastModelErr: any = null;
+    for (const modelName of candidateModels) {
+      try {
+        const config: any = {
+          systemInstruction,
+          responseMimeType: "application/json",
+          responseSchema: auditSchema,
+        };
+        if (modelName === "gemini-4-hydrogen") {
+          config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+        }
+        response = await withModelTimeout(
+          ai.models.generateContent({
+            model: modelName,
+            contents: promptText,
+            config,
+          }),
+          8000,
+          modelName
+        );
+        activeAuditModel = modelName;
+        if (response?.text) break;
+      } catch (mErr: any) {
+        lastModelErr = mErr;
+        console.warn(`AI audit model ${modelName} failed, trying next fallback:`, mErr?.message || mErr);
+      }
+    }
+
+    if (!response?.text && lastModelErr) {
+      throw lastModelErr;
+    }
 
     const rawText = (response?.text || "{}").trim();
-    let parsed: any;
+    let parsed: any = {};
     try {
       parsed = JSON.parse(rawText);
     } catch {
       const cleaned = rawText.replace(/```json/gi, "").replace(/```/g, "").trim();
-      parsed = JSON.parse(cleaned);
+      parsed = cleaned ? JSON.parse(cleaned) : {};
     }
+
+    const normalizedReport = {
+      overallStatus: parsed?.overallStatus || "attention_needed",
+      healthScore: typeof parsed?.healthScore === "number" ? parsed.healthScore : 85,
+      executiveSummary:
+        parsed?.executiveSummary ||
+        (lang === "ru"
+          ? "AI-аудит выполнен по текущему снимку данных ERP."
+          : "AI audit joriy ERP ma'lumotlari bo'yicha yakunlandi."),
+      crossModuleInsights: Array.isArray(parsed?.crossModuleInsights) ? parsed.crossModuleInsights : [],
+      aiFindings: Array.isArray(parsed?.aiFindings) ? parsed.aiFindings : [],
+      priorityActionPlan: Array.isArray(parsed?.priorityActionPlan) ? parsed.priorityActionPlan : [],
+    };
 
     return res.json({
       success: true,
-      model: "gemini-4-hydrogen",
+      model: activeAuditModel,
       auditedAt: new Date().toISOString(),
-      report: parsed,
+      report: normalizedReport,
     });
   } catch (error: any) {
     console.error("API /api/ai/audit error:", error);
@@ -995,12 +1052,13 @@ app.post("/api/ai/audit-chat", requireAuth, async (req, res) => {
   try {
     const { question, history = [], snapshot, deterministicFindings = [], lang = "uz" } = req.body || {};
     if (!question || typeof question !== "string" || !question.trim()) {
-      return res.status(400).json({ error: "Savol matni bo'sh bo'lmasligi kerak." });
+      return res.status(400).json({ success: false, error: "Savol matni bo'sh bo'lmasligi kerak." });
     }
 
     const ai = await getAi();
     if (!ai) {
       return res.status(503).json({
+        success: false,
         error:
           lang === "ru"
             ? "GEMINI_API_KEY не настроен на сервере. Добавьте ключ в Secrets для диалога с AI-агентом."
@@ -1038,18 +1096,47 @@ ${JSON.stringify(Array.isArray(deterministicFindings) ? deterministicFindings.sl
       { role: "user", parts: [{ text: question.trim() }] },
     ];
 
-    const response = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
-      contents: chatContents,
-      config: {
-        systemInstruction,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      },
-    });
+    const withChatTimeout = <T>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
+      Promise.race([
+        promise,
+        new Promise<T>((_, reject) =>
+          setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms)
+        ),
+      ]);
+
+    let response: any = null;
+    let activeChatModel = "gemini-2.5-flash";
+    let lastChatErr: any = null;
+    for (const modelName of ["gemini-4-hydrogen", "gemini-2.5-flash", "gemini-flash-latest"]) {
+      try {
+        const config: any = { systemInstruction };
+        if (modelName === "gemini-4-hydrogen") {
+          config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+        }
+        response = await withChatTimeout(
+          ai.models.generateContent({
+            model: modelName,
+            contents: chatContents,
+            config,
+          }),
+          8000,
+          modelName
+        );
+        activeChatModel = modelName;
+        if (response?.text) break;
+      } catch (mErr: any) {
+        lastChatErr = mErr;
+        console.warn(`AI audit-chat model ${modelName} failed:`, mErr?.message || mErr);
+      }
+    }
+
+    if (!response?.text && lastChatErr) {
+      throw lastChatErr;
+    }
 
     return res.json({
       success: true,
-      model: "gemini-4-hydrogen",
+      model: activeChatModel,
       answer: response?.text || "",
       answeredAt: new Date().toISOString(),
     });
@@ -1164,6 +1251,454 @@ Faqat JSON qaytaring:
       error: "Hujjatni tahlil qilishda xatolik: " + err.message
     });
   }
+});
+
+// Desktop (.EXE) Version Metadata & Packaging Endpoints
+function getDesktopPackageMetadata() {
+  const rootDir = process.cwd();
+  let pkg: any = { name: "shogirt-erp", version: "1.2.0" };
+  try {
+    pkg = JSON.parse(fs.readFileSync(path.join(rootDir, "package.json"), "utf8"));
+  } catch {
+    // fallback
+  }
+
+  const distServerPath = path.join(rootDir, "dist", "server.cjs");
+  const distIndexPath = path.join(rootDir, "dist", "index.html");
+  let buildTimestamp: string | null = null;
+  let hasBuiltDist = false;
+  try {
+    if (fs.existsSync(distServerPath) && fs.existsSync(distIndexPath)) {
+      hasBuiltDist = true;
+      buildTimestamp = fs.statSync(distServerPath).mtime.toISOString();
+    }
+  } catch {
+    // ignore
+  }
+
+  const releaseDir = path.join(rootDir, "release");
+  let exeFileName: string | null = null;
+  let exeSizeBytes = 0;
+  try {
+    if (fs.existsSync(releaseDir)) {
+      const files = fs
+        .readdirSync(releaseDir)
+        .filter((f) => f.toLowerCase().endsWith(".exe"))
+        .sort();
+      if (files.length > 0) {
+        exeFileName = files[0];
+        exeSizeBytes = fs.statSync(path.join(releaseDir, exeFileName)).size;
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  return {
+    name: pkg.name || "shogirt-erp",
+    version: pkg.version || "1.2.0",
+    buildTimestamp,
+    hasBuiltDist,
+    hasExeInstaller: Boolean(exeFileName),
+    exeFileName,
+    exeSizeBytes,
+    releaseNotes: {
+      uz: [
+        "AI Agent: barcha ERP bo'limlari va ma'lumotlarini avtomatik tekshirish",
+        "Kompyuter (.EXE) ishga tushirgich va Electron desktop to'plami",
+        "Sozlamalardan yangi versiyalar va imkoniyatlarni 1 bosishda yuklash",
+        "Oflayn kesh va mustaqil oyna (PWA Desktop) rejimi",
+      ],
+      ru: [
+        "AI-агент: полный аудит и проверка данных по всем разделам ERP",
+        "Настольная версия для Windows (.EXE) и пакет сборки Electron",
+        "Загрузка новых возможностей и обновлений прямо из Настроек",
+        "Автономный кэш и режим отдельного окна на ПК (PWA Desktop)",
+      ],
+    },
+  };
+}
+
+app.get("/api/desktop/version", (_req, res) => {
+  res.json(getDesktopPackageMetadata());
+});
+
+app.get("/api/desktop/download-exe", requireAuth, (_req, res) => {
+  const meta = getDesktopPackageMetadata();
+  if (!meta.hasExeInstaller || !meta.exeFileName) {
+    return res.status(404).json({
+      success: false,
+      error:
+        "Tayyor .exe fayli serverda hali yig'ilmagan. Kompyuter to'plamini (.ZIP) yuklab olib Build-Windows-EXE.bat orqali yarating.",
+    });
+  }
+  const safeName = path.basename(meta.exeFileName);
+  const fullPath = path.join(process.cwd(), "release", safeName);
+  if (!fs.existsSync(fullPath)) {
+    return res.status(404).json({ success: false, error: ".exe fayli topilmadi" });
+  }
+  res.setHeader("Content-Type", "application/vnd.microsoft.portable-executable");
+  res.setHeader("Content-Disposition", `attachment; filename="${safeName}"`);
+  return res.sendFile(fullPath);
+});
+
+app.get("/api/desktop/download-launcher", requireAuth, (req, res) => {
+  const fallbackOrigin = `${req.protocol}://${req.get("host") || "localhost:3000"}`;
+  const requestedUrl = typeof req.query.appUrl === "string" ? req.query.appUrl : fallbackOrigin;
+  const safeOrigin = sanitizeDesktopAppUrl(requestedUrl, fallbackOrigin);
+  const batContent = buildWindowsLauncherBat(safeOrigin);
+
+  res.setHeader("Content-Type", "application/octet-stream; charset=utf-8");
+  res.setHeader("Content-Disposition", 'attachment; filename="Shogirt-ERP-Desktop.bat"');
+  res.send(batContent);
+});
+
+function addDirectoryToZip(zipFolder: JSZip, fsDir: string, ignoreNames: Set<string> = new Set()) {
+  if (!fs.existsSync(fsDir)) return;
+  const entries = fs.readdirSync(fsDir, { withFileTypes: true });
+  for (const entry of entries) {
+    if (ignoreNames.has(entry.name)) continue;
+    const fullPath = path.join(fsDir, entry.name);
+    if (entry.isDirectory()) {
+      const sub = zipFolder.folder(entry.name);
+      if (sub) addDirectoryToZip(sub, fullPath, ignoreNames);
+    } else if (entry.isFile()) {
+      zipFolder.file(entry.name, fs.readFileSync(fullPath));
+    }
+  }
+}
+
+app.get("/api/desktop/download-kit", requireAuth, async (_req, res) => {
+  try {
+    const rootDir = process.cwd();
+    const meta = getDesktopPackageMetadata();
+    const zip = new JSZip();
+
+    // Include Electron main & preload
+    const electronFolder = zip.folder("electron");
+    if (electronFolder) {
+      addDirectoryToZip(electronFolder, path.join(rootDir, "electron"));
+    }
+
+    // Include public icons & fonts
+    const publicFolder = zip.folder("public");
+    if (publicFolder) {
+      addDirectoryToZip(publicFolder, path.join(rootDir, "public"), new Set(["aistudio"]));
+    }
+
+    // Include built dist/ if available (for instant offline run)
+    const distDir = path.join(rootDir, "dist");
+    if (fs.existsSync(distDir)) {
+      const distFolder = zip.folder("dist");
+      if (distFolder) {
+        addDirectoryToZip(distFolder, distDir);
+      }
+    }
+
+    // Include clean package.json
+    const pkgRaw = fs.readFileSync(path.join(rootDir, "package.json"), "utf8");
+    zip.file("package.json", pkgRaw);
+
+    // Include Windows batch helpers
+    zip.file("Build-Windows-EXE.bat", buildWindowsBuildExeBat());
+    zip.file("Start-Local-Server.bat", buildWindowsStartLocalBat());
+    zip.file(
+      "README-WINDOWS-EXE.txt",
+      [
+        `Shogirt ERP Desktop v${meta.version} (Windows .EXE To'plami)`,
+        "==========================================================",
+        "",
+        "1-USUL (Tezkor .EXE yaratish):",
+        "   - Kompyuterda Node.js (LTS) o'rnatilgan bo'lishi kerak: https://nodejs.org",
+        "   - 'Build-Windows-EXE.bat' faylini ikki marta bosing.",
+        "   - Tayyor 'Shogirt-ERP-" + meta.version + "-x64.exe' (va portable .exe) fayllari 'release' papkasida ochiladi.",
+        "",
+        "2-USUL (Darhol kompyuterda lokal ishga tushirish):",
+        "   - 'Start-Local-Server.bat' faylini ikki marta bosing.",
+        "   - Dastur kompyuterda alohida oyna sifatida ochiladi.",
+        "",
+        "YANGI IMKONIYATLAR QO'SHILGANDA:",
+        "   - Dastur ichidan Sozlamalar -> Kompyuter (.EXE) bo'limiga kirib,",
+        "     'Yangilanishni tekshirish va yuklash' yoki yangi to'plamni yuklab oling.",
+      ].join("\r\n")
+    );
+
+    const zipBuffer = await zip.generateAsync({
+      type: "nodebuffer",
+      compression: "DEFLATE",
+      compressionOptions: { level: 6 },
+    });
+
+    const outName = `Shogirt-ERP-Windows-EXE-v${meta.version}.zip`;
+    res.setHeader("Content-Type", "application/zip");
+    res.setHeader("Content-Disposition", `attachment; filename="${outName}"`);
+    res.setHeader("Content-Length", String(zipBuffer.length));
+    res.send(zipBuffer);
+  } catch (err: any) {
+    console.error("API /api/desktop/download-kit error:", err);
+    res.status(500).json({
+      success: false,
+      error: "Desktop to'plamini tayyorlashda xatolik: " + err.message,
+    });
+  }
+});
+
+// ============================================================
+// SUPABASE & BACKGROUND SYNC ENDPOINTS
+// ============================================================
+interface ServerSyncMirrorState {
+  updatedAt: string | null;
+  updatedBy: string | null;
+  syncedQueueTotal: number;
+  snapshot: Record<string, unknown> | null;
+  recentEvents: Array<{
+    id: string;
+    entityType: string;
+    action: string;
+    summary: string;
+    syncedAt: string;
+    user: string;
+  }>;
+}
+
+const SERVER_SYNC_MIRROR_PATH = path.join(
+  process.env.SHOGIRT_USER_DATA || process.cwd(),
+  ".shogirt-erp-sync-state.json"
+);
+let inMemorySyncMirror: ServerSyncMirrorState = {
+  updatedAt: null,
+  updatedBy: null,
+  syncedQueueTotal: 0,
+  snapshot: null,
+  recentEvents: [],
+};
+
+function readServerSyncMirror(): ServerSyncMirrorState {
+  if (inMemorySyncMirror.updatedAt) {
+    return inMemorySyncMirror;
+  }
+  try {
+    if (fs.existsSync(SERVER_SYNC_MIRROR_PATH)) {
+      const raw = fs.readFileSync(SERVER_SYNC_MIRROR_PATH, "utf8");
+      const parsed = JSON.parse(raw) as Partial<ServerSyncMirrorState>;
+      inMemorySyncMirror = {
+        updatedAt: parsed.updatedAt || null,
+        updatedBy: parsed.updatedBy || null,
+        syncedQueueTotal: Number(parsed.syncedQueueTotal) || 0,
+        snapshot: parsed.snapshot || null,
+        recentEvents: Array.isArray(parsed.recentEvents) ? parsed.recentEvents : [],
+      };
+    }
+  } catch {
+    // ignore read error
+  }
+  return inMemorySyncMirror;
+}
+
+function writeServerSyncMirror(next: ServerSyncMirrorState): void {
+  inMemorySyncMirror = next;
+  try {
+    fs.writeFileSync(SERVER_SYNC_MIRROR_PATH, JSON.stringify(next, null, 2), "utf8");
+  } catch {
+    // Vercel or read-only fs fallback stays in memory
+  }
+}
+
+app.get("/api/supabase/status", requireAuth, async (_req, res) => {
+  const supabase = await getSupabase();
+  const mirror = readServerSyncMirror();
+  res.json({
+    configured: Boolean(supabase),
+    mode: supabase ? "supabase" : "local_server_mirror",
+    lastSyncedAt: mirror.updatedAt,
+    lastSyncedBy: mirror.updatedBy,
+    syncedQueueTotal: mirror.syncedQueueTotal,
+  });
+});
+
+app.post("/api/supabase/sync", requireAuth, async (req, res) => {
+  try {
+    const session = (req as any).user as ServerSession;
+    const queueItems = Array.isArray(req.body?.queueItems) ? req.body.queueItems : [];
+    const snapshot =
+      req.body?.snapshot && typeof req.body.snapshot === "object"
+        ? (req.body.snapshot as Record<string, unknown>)
+        : null;
+
+    const syncedAt = new Date().toISOString();
+    const prevMirror = readServerSyncMirror();
+    const mappedEvents = queueItems.slice(0, 100).map((item: any) => ({
+      id: String(item?.id || `ev-${Date.now()}`),
+      entityType: String(item?.entityType || "snapshot"),
+      action: String(item?.action || "upsert"),
+      summary: String(item?.summary || "Ma'lumot yangilandi"),
+      syncedAt,
+      user: session.fullName || session.username,
+    }));
+
+    const nextMirror: ServerSyncMirrorState = {
+      updatedAt: syncedAt,
+      updatedBy: session.fullName || session.username,
+      syncedQueueTotal: prevMirror.syncedQueueTotal + queueItems.length,
+      snapshot: snapshot || prevMirror.snapshot,
+      recentEvents: [...mappedEvents, ...prevMirror.recentEvents].slice(0, 50),
+    };
+    writeServerSyncMirror(nextMirror);
+
+    const supabase = await getSupabase();
+    if (!supabase) {
+      return res.json({
+        success: true,
+        mode: "local_server_mirror",
+        supabaseConfigured: false,
+        syncedCount: queueItems.length,
+        syncedAt,
+        message: "Server lokal zaxirasiga sinxronlandi (Supabase kalitlari hali sozlanmagan)",
+      });
+    }
+
+    let supabaseTableMissing = false;
+    try {
+      if (snapshot) {
+        const { error: snapError } = await supabase
+          .from("erp_sync_snapshots")
+          .upsert(
+            {
+              id: "main_factory_state",
+              payload: snapshot,
+              updated_by: session.fullName || session.username,
+              updated_at: syncedAt,
+              app_version: "1.2.0",
+            },
+            { onConflict: "id" }
+          );
+
+        if (snapError) {
+          const msg = String(snapError.message || "");
+          if (
+            snapError.code === "42P01" ||
+            snapError.code === "PGRST205" ||
+            msg.includes("does not exist") ||
+            msg.includes("Could not find the table")
+          ) {
+            supabaseTableMissing = true;
+          } else {
+            throw snapError;
+          }
+        }
+      }
+
+      if (!supabaseTableMissing && queueItems.length > 0) {
+        const rows = queueItems.slice(0, 100).map((item: any) => ({
+          id: String(item?.id || `sync-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`),
+          entity_type: String(item?.entityType || "snapshot"),
+          action: String(item?.action || "upsert"),
+          summary: String(item?.summary || ""),
+          payload: item?.payload ?? null,
+          synced_by: session.fullName || session.username,
+          created_at: item?.createdAt || syncedAt,
+          synced_at: syncedAt,
+        }));
+        const { error: qErr } = await supabase
+          .from("erp_sync_queue")
+          .upsert(rows, { onConflict: "id" });
+
+        if (qErr) {
+          const qMsg = String(qErr.message || "");
+          if (
+            qErr.code === "42P01" ||
+            qErr.code === "PGRST205" ||
+            qMsg.includes("does not exist") ||
+            qMsg.includes("Could not find the table")
+          ) {
+            supabaseTableMissing = true;
+          } else {
+            console.warn("Supabase erp_sync_queue insert warning:", qErr);
+          }
+        }
+      }
+    } catch (sbErr: any) {
+      console.error("Supabase sync execution error:", sbErr);
+      return res.status(502).json({
+        success: false,
+        error: "Supabase bilan sinxronlashda xatolik: " + (sbErr?.message || "Noma'lum xato"),
+      });
+    }
+
+    if (supabaseTableMissing) {
+      return res.json({
+        success: true,
+        mode: "supabase_schema_pending",
+        supabaseConfigured: true,
+        supabaseTableMissing: true,
+        syncedCount: queueItems.length,
+        syncedAt,
+        message:
+          "Serverga saqlandi, lekin Supabase bazasida erp_sync_snapshots jadvali hali yaratilmagan.",
+      });
+    }
+
+    return res.json({
+      success: true,
+      mode: "supabase",
+      supabaseConfigured: true,
+      supabaseTableMissing: false,
+      syncedCount: queueItems.length,
+      syncedAt,
+      message: "Supabase bilan muvaffaqiyatli sinxronlandi",
+    });
+  } catch (err: any) {
+    console.error("API /api/supabase/sync error:", err);
+    return res.status(500).json({
+      success: false,
+      error: "Sinxronizatsiyada xatolik: " + err.message,
+    });
+  }
+});
+
+app.get("/api/supabase/snapshot", requireAuth, async (_req, res) => {
+  try {
+    const supabase = await getSupabase();
+    if (supabase) {
+      const { data, error } = await supabase
+        .from("erp_sync_snapshots")
+        .select("*")
+        .eq("id", "main_factory_state")
+        .maybeSingle();
+
+      if (!error && data?.payload) {
+        return res.json({
+          success: true,
+          source: "supabase",
+          snapshot: data.payload,
+          updatedAt: data.updated_at || null,
+          updatedBy: data.updated_by || null,
+        });
+      }
+    }
+
+    const mirror = readServerSyncMirror();
+    return res.json({
+      success: true,
+      source: "local_server_mirror",
+      snapshot: mirror.snapshot,
+      updatedAt: mirror.updatedAt,
+      updatedBy: mirror.updatedBy,
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: "Sinxronlangan ma'lumotlarni olishda xatolik: " + err.message,
+    });
+  }
+});
+
+// Guarantee API routes never fall through to SPA index.html (prevents HTTP 200 HTML errors)
+app.use("/api", (req, res) => {
+  res.status(404).json({
+    success: false,
+    error: `API endpoint topilmadi: ${req.method} ${req.originalUrl}`,
+  });
 });
 
 if (!process.env.VERCEL) {
