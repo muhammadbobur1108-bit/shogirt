@@ -111,7 +111,21 @@ export async function loginUser(
       }),
     });
 
-    const data = await resp.json();
+    const rawText = await resp.text();
+    let data: LoginResponse | null = null;
+    try {
+      data = rawText ? (JSON.parse(rawText) as LoginResponse) : null;
+    } catch {
+      data = null;
+    }
+
+    if (!data) {
+      return {
+        success: false,
+        error: `Serverdan noto'g'ri javob qaytdi (HTTP ${resp.status}).`,
+      };
+    }
+
     if (data.success && data.token) {
       setStoredAuthToken(data.token, rememberMe);
     }
