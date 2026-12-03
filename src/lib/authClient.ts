@@ -52,6 +52,7 @@ export function getAuthHeaders(): Record<string, string> {
 
 export interface AuthMeResponse {
   authenticated: boolean;
+  unauthorized?: boolean;
   user?: AppUser;
   error?: string;
 }
@@ -76,8 +77,11 @@ export async function checkCurrentSession(): Promise<AuthMeResponse> {
       headers,
     });
 
+    if (resp.status === 401 || resp.status === 403) {
+      return { authenticated: false, unauthorized: true };
+    }
     if (!resp.ok) {
-      return { authenticated: false };
+      return { authenticated: false, error: `HTTP ${resp.status}` };
     }
 
     const data = await resp.json();

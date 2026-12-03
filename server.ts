@@ -29,8 +29,55 @@ interface ServerSession {
   expiresAt: number;
 }
 
-// In-memory session store (keyed by cryptographic session token)
-const activeSessions = new Map<string, ServerSession>();
+// Session store backed by SHA-256 token digests on disk so restarts do not wipe active sessions
+const SESSION_SIGNING_KEY = process.env.SESSION_SECRET || crypto.randomBytes(32).toString("hex");
+const SESSION_STORE_PATH = path.join(
+  process.env.SHOGIRT_USER_DATA || process.cwd(),
+  ".shogirt-erp-sessions.json"
+);
+
+function hashSessionToken(rawToken: string): string {
+  return crypto.createHash("sha256").update(rawToken).digest("hex");
+}
+
+function loadPersistedSessions(): Map<string, ServerSession> {
+  const map = new Map<string, ServerSession>();
+  try {
+    if (fs.existsSync(SESSION_STORE_PATH)) {
+      const raw = JSON.parse(fs.readFileSync(SESSION_STORE_PATH, "utf8"));
+      if (raw && typeof raw === "object") {
+        const now = Date.now();
+        for (const [key, sess] of Object.entries<any>(raw)) {
+          if (sess && typeof sess.expiresAt === "number" && sess.expiresAt > now) {
+            map.set(key, sess as ServerSession);
+          }
+        }
+      }
+    }
+  } catch {
+    // ignore corrupt/unreadable session cache
+  }
+  return map;
+}
+
+function persistSessions(map: Map<string, ServerSession>) {
+  try {
+    const now = Date.now();
+    const out: Record<string, ServerSession> = {};
+    for (const [key, sess] of map.entries()) {
+      if (sess.expiresAt > now) {
+        out[key] = sess;
+      }
+    }
+    const dir = path.dirname(SESSION_STORE_PATH);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(SESSION_STORE_PATH, JSON.stringify(out), "utf8");
+  } catch {
+    // ignore read-only fs
+  }
+}
+
+const activeSessions = loadPersistedSessions();
 
 // In-memory user credentials (initialized with default system accounts)
 interface ServerUserRecord {
@@ -230,42 +277,92 @@ app.get("/api/health", (_req, res) => {
   res.json({ ok: true, status: "running", viteReady: !isDev || Boolean(viteServerInstance) });
 });
 
-// Helper to extract session token from cookie or Authorization header
-function extractToken(req: express.Request): string | null {
-  if (req.cookies && req.cookies.erp_session_token) {
-    return req.cookies.erp_session_token;
-  }
+// Helper to extract candidate session tokens (Bearer header takes precedence over cookie)
+function extractCandidateTokens(req: express.Request): string[] {
+  const candidates: string[] = [];
   const authHeader = req.headers.authorization;
   if (authHeader && authHeader.startsWith("Bearer ")) {
-    return authHeader.substring(7).trim();
+    const bearer = authHeader.substring(7).trim();
+    if (bearer) candidates.push(bearer);
   }
-  return null;
+  if (req.cookies && req.cookies.erp_session_token) {
+    const cookieToken = String(req.cookies.erp_session_token).trim();
+    if (cookieToken && !candidates.includes(cookieToken)) {
+      candidates.push(cookieToken);
+    }
+  }
+  return candidates;
+}
+
+function verifySignedTokenPayload(token: string): ServerSession | null {
+  if (!token.startsWith("shg1.")) return null;
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  const [, payloadB64, sigB64] = parts;
+  const expectedSig = crypto
+    .createHmac("sha256", SESSION_SIGNING_KEY)
+    .update(payloadB64)
+    .digest("base64url");
+  if (sigB64.length !== expectedSig.length) return null;
+  if (!crypto.timingSafeEqual(Buffer.from(sigB64), Buffer.from(expectedSig))) return null;
+  try {
+    const payload = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8"));
+    if (!payload || typeof payload.expiresAt !== "number" || payload.expiresAt <= Date.now()) {
+      return null;
+    }
+    return {
+      token: hashSessionToken(token),
+      userId: String(payload.userId),
+      username: String(payload.username),
+      fullName: String(payload.fullName),
+      role: String(payload.role),
+      phone: String(payload.phone || ""),
+      department: payload.department,
+      allowedTabs: payload.allowedTabs,
+      createdAt: Number(payload.createdAt || Date.now()),
+      expiresAt: payload.expiresAt,
+    };
+  } catch {
+    return null;
+  }
 }
 
 // Session validation helper
 async function validateSession(req: express.Request): Promise<ServerSession | null> {
-  const token = extractToken(req);
-  if (!token) return null;
+  const candidates = extractCandidateTokens(req);
+  if (candidates.length === 0) return null;
 
-  // 1. Check in active server sessions
-  const session = activeSessions.get(token);
-  if (session) {
-    if (Date.now() > session.expiresAt) {
-      activeSessions.delete(token);
-      return null;
+  for (const token of candidates) {
+    const digest = hashSessionToken(token);
+    const session = activeSessions.get(digest) || activeSessions.get(token);
+    if (session) {
+      if (Date.now() > session.expiresAt) {
+        activeSessions.delete(digest);
+        activeSessions.delete(token);
+        persistSessions(activeSessions);
+        continue;
+      }
+      return session;
     }
-    return session;
+
+    const signedSession = verifySignedTokenPayload(token);
+    if (signedSession) {
+      activeSessions.set(digest, signedSession);
+      return signedSession;
+    }
   }
 
-  // 2. If token is not in memory and Supabase is configured, verify against Supabase Auth
+  // Fallback to Supabase Auth if configured
+  const primaryToken = candidates[0];
   const supabase = await getSupabase();
-  if (supabase) {
+  if (supabase && primaryToken) {
     try {
-      const { data: { user }, error } = await supabase.auth.getUser(token);
+      const { data: { user }, error } = await supabase.auth.getUser(primaryToken);
       if (!error && user) {
         const userMeta = user.user_metadata || {};
+        const primaryDigest = hashSessionToken(primaryToken);
         const fallbackSession: ServerSession = {
-          token,
+          token: primaryDigest,
           userId: user.id,
           username: user.email?.split('@')[0] || user.id,
           fullName: userMeta.full_name || user.email || 'Supabase User',
@@ -276,7 +373,8 @@ async function validateSession(req: express.Request): Promise<ServerSession | nu
           createdAt: Date.now(),
           expiresAt: Date.now() + 24 * 60 * 60 * 1000,
         };
-        activeSessions.set(token, fallbackSession);
+        activeSessions.set(primaryDigest, fallbackSession);
+        persistSessions(activeSessions);
         return fallbackSession;
       }
     } catch (sbErr) {
@@ -383,10 +481,29 @@ app.post("/api/auth/login", async (req, res) => {
       });
     }
 
-    // Generate cryptographically secure 256-bit session token
-    const sessionToken = crypto.randomBytes(32).toString("hex");
     const durationMs = rememberMe ? 7 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000;
-    const expiresAt = Date.now() + durationMs;
+    const createdAt = Date.now();
+    const expiresAt = createdAt + durationMs;
+
+    const tokenPayload = {
+      jti: crypto.randomBytes(16).toString("hex"),
+      userId: user.id,
+      username: user.username,
+      fullName: user.fullName,
+      role: user.role,
+      phone: user.phone,
+      department: user.department,
+      allowedTabs: user.allowedTabs,
+      createdAt,
+      expiresAt,
+    };
+    const payloadB64 = Buffer.from(JSON.stringify(tokenPayload), "utf8").toString("base64url");
+    const sigB64 = crypto
+      .createHmac("sha256", SESSION_SIGNING_KEY)
+      .update(payloadB64)
+      .digest("base64url");
+    const sessionToken = `shg1.${payloadB64}.${sigB64}`;
+    const tokenDigest = hashSessionToken(sessionToken);
 
     const safeUser = {
       id: user.id,
@@ -399,8 +516,8 @@ app.post("/api/auth/login", async (req, res) => {
       allowedTabs: user.allowedTabs
     };
 
-    activeSessions.set(sessionToken, {
-      token: sessionToken,
+    activeSessions.set(tokenDigest, {
+      token: tokenDigest,
       userId: user.id,
       username: user.username,
       fullName: user.fullName,
@@ -408,19 +525,21 @@ app.post("/api/auth/login", async (req, res) => {
       phone: user.phone,
       department: user.department,
       allowedTabs: user.allowedTabs,
-      createdAt: Date.now(),
+      createdAt,
       expiresAt
     });
+    persistSessions(activeSessions);
 
-    // Set HttpOnly cookie
-    const isProduction = process.env.NODE_ENV === "production";
+    // Set HttpOnly cookie properly for both HTTPS iframe preview and local HTTP (127.0.0.1) desktop
+    const isHttps = Boolean(req.secure || req.headers["x-forwarded-proto"] === "https");
     res.cookie("erp_session_token", sessionToken, {
       httpOnly: true,
-      secure: isProduction || req.secure || req.headers["x-forwarded-proto"] === "https",
-      sameSite: isProduction ? "none" : "lax",
+      secure: isHttps,
+      sameSite: isHttps ? "none" : "lax",
+      ...(isHttps ? { partitioned: true } : {}),
       maxAge: durationMs,
       path: "/"
-    });
+    } as any);
 
     return res.json({
       success: true,
@@ -466,10 +585,12 @@ app.get("/api/auth/me", async (req, res) => {
 
 // 3. POST /api/auth/logout
 app.post("/api/auth/logout", (req, res) => {
-  const token = extractToken(req);
-  if (token) {
-    activeSessions.delete(token);
+  const candidates = extractCandidateTokens(req);
+  for (const t of candidates) {
+    activeSessions.delete(hashSessionToken(t));
+    activeSessions.delete(t);
   }
+  persistSessions(activeSessions);
   res.clearCookie("erp_session_token", { path: "/" });
   return res.json({ success: true, message: "Tizimdan muvaffaqiyatli chiqildi" });
 });
@@ -1294,6 +1415,8 @@ function getDesktopPackageMetadata() {
     // ignore
   }
 
+  const isLocalOnlyMode = process.env.SHOGIRT_LOCAL_ONLY === "true" || process.env.SHOGIRT_DESKTOP === "true";
+
   return {
     name: pkg.name || "shogirt-erp",
     version: pkg.version || "1.2.0",
@@ -1302,6 +1425,8 @@ function getDesktopPackageMetadata() {
     hasExeInstaller: Boolean(exeFileName),
     exeFileName,
     exeSizeBytes,
+    localOnlyMode: isLocalOnlyMode,
+    hostBinding: isLocalOnlyMode ? "127.0.0.1" : "0.0.0.0",
     releaseNotes: {
       uz: [
         "AI Agent: barcha ERP bo'limlari va ma'lumotlarini avtomatik tekshirish",
@@ -1726,8 +1851,11 @@ if (!process.env.VERCEL) {
     });
   }
 
-  const httpServer = app.listen(PORT, "0.0.0.0", () => {
-    console.log(`Server running on http://localhost:${PORT}`);
+  const isLocalOnly = process.env.SHOGIRT_LOCAL_ONLY === "true" || process.env.SHOGIRT_DESKTOP === "true";
+  const LISTEN_HOST = isLocalOnly ? "127.0.0.1" : "0.0.0.0";
+
+  const httpServer = app.listen(PORT, LISTEN_HOST, () => {
+    console.log(`Server running on http://${isLocalOnly ? "127.0.0.1" : "localhost"}:${PORT}`);
     if (isDev) {
       setImmediate(() => {
         void ensureVite().catch(() => {});

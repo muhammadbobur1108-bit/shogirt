@@ -58,6 +58,7 @@ async function startEmbeddedBackend() {
       NODE_ENV: 'production',
       PORT: String(activePort),
       DEFAULT_APP_PORT: String(activePort),
+      SHOGIRT_LOCAL_ONLY: 'true',
       SHOGIRT_DESKTOP: 'true',
       SHOGIRT_USER_DATA: app.getPath('userData'),
     },
@@ -70,6 +71,31 @@ async function startEmbeddedBackend() {
 
   await waitForHealth(activePort);
   return activePort;
+}
+
+function isAllowedAuthPopupUrl(rawUrl, port) {
+  if (!rawUrl || rawUrl === 'about:blank') return true;
+  try {
+    const parsed = new URL(rawUrl);
+    if (
+      parsed.origin === `http://localhost:${port}` ||
+      parsed.origin === `http://127.0.0.1:${port}`
+    ) {
+      return true;
+    }
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === 'accounts.google.com' ||
+      host === 'apis.google.com' ||
+      host === 'myaccount.google.com' ||
+      host === 'consent.google.com' ||
+      host.endsWith('.firebaseapp.com') ||
+      host.endsWith('.web.app') ||
+      host.endsWith('.googleusercontent.com')
+    );
+  } catch {
+    return false;
+  }
 }
 
 function createWindow(port) {
@@ -97,20 +123,28 @@ function createWindow(port) {
     callback(allowed.includes(permission));
   });
 
-  // Handle Google OAuth / Workspace popups cleanly
+  // Handle Google OAuth / Firebase Auth popups cleanly inside Electron so window.opener stays intact
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (
-      url.startsWith(`http://127.0.0.1:${port}`) ||
-      url.startsWith('https://accounts.google.com') ||
-      url.startsWith('about:blank')
-    ) {
-      return { action: 'allow' };
+    if (isAllowedAuthPopupUrl(url, port)) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: 540,
+          height: 700,
+          autoHideMenuBar: true,
+          webPreferences: {
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: false,
+          },
+        },
+      };
     }
     shell.openExternal(url);
     return { action: 'deny' };
   });
 
-  mainWindow.loadURL(`http://127.0.0.1:${port}/`);
+  mainWindow.loadURL(`http://localhost:${port}/`);
 
   mainWindow.on('closed', () => {
     mainWindow = null;
@@ -144,6 +178,9 @@ if (!gotLock) {
 
   app.whenReady().then(async () => {
     try {
+      // Remove Electron/<ver> token from User-Agent so Google OAuth accepts sign-in popups
+      const defaultUa = session.defaultSession.getUserAgent();
+      session.defaultSession.setUserAgent(defaultUa.replace(/\s*Electron\/[^\s]+/gi, ''));
       const port = await startEmbeddedBackend();
       createWindow(port);
     } catch (err) {

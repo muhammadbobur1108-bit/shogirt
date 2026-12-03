@@ -144,6 +144,23 @@ export function formatWorkspaceAuthError(
   const raw = String(err?.code || err?.message || '').toLowerCase();
   const isUz = lang === 'uz';
 
+  const isIpLoopback =
+    typeof window !== 'undefined' && window.location.hostname === '127.0.0.1';
+
+  if (raw.includes('unauthorized-domain') || isIpLoopback) {
+    const localhostUrl =
+      typeof window !== 'undefined'
+        ? window.location.href.replace('127.0.0.1', 'localhost')
+        : 'http://localhost:3000/';
+    return {
+      message: isUz
+        ? `Google bilan kirish 127.0.0.1 manzilida ishlamaydi. Iltimos, ${localhostUrl} manzili orqali oching yoki Sozlamalardan yangi .EXE to'plamini yuklab yangilang.`
+        : `Вход через Google не работает по адресу 127.0.0.1. Откройте приложение по адресу ${localhostUrl} или обновите .EXE пакет в Настройках.`,
+      needsTestUserHint: false,
+      isPopupClosed: true,
+    };
+  }
+
   if (raw.includes('popup-closed-by-user') || raw.includes('cancelled-popup-request')) {
     return {
       message: isUz

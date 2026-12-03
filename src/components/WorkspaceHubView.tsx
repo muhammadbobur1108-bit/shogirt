@@ -1663,7 +1663,7 @@ export default function WorkspaceHubView({
                 )}
                 {authError.isPopupClosed && typeof window !== 'undefined' && (
                   <a
-                    href={window.location.href}
+                    href={window.location.hostname === '127.0.0.1' ? window.location.href.replace('127.0.0.1', 'localhost') : window.location.href}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 text-amber-300 underline font-bold"

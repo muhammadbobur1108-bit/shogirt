@@ -6,6 +6,8 @@ export interface DesktopVersionInfo {
   hasExeInstaller: boolean;
   exeFileName: string | null;
   exeSizeBytes: number;
+  localOnlyMode?: boolean;
+  hostBinding?: string;
   releaseNotes: {
     uz: string[];
     ru: string[];
@@ -106,7 +108,7 @@ export function buildWindowsBuildExeBat(): string {
 export function buildWindowsStartLocalBat(): string {
   return [
     '@echo off',
-    'title Shogirt ERP Local Desktop',
+    'title Shogirt ERP Local Desktop (127.0.0.1)',
     'cd /d "%~dp0"',
     'where node >nul 2>nul',
     'if errorlevel 1 (',
@@ -118,10 +120,19 @@ export function buildWindowsStartLocalBat(): string {
     "  echo Kerakli server kutubxonalari o'rnatilmoqda...",
     '  call npm install --omit=dev --no-audit --no-fund',
     ')',
+    'set "NODE_ENV=production"',
+    'set "PORT=3000"',
+    'set "SHOGIRT_LOCAL_ONLY=true"',
+    'set "SHOGIRT_DESKTOP=true"',
+    'set "SHOGIRT_USER_DATA=%APPDATA%\\Shogirt ERP"',
     'start "" /b cmd /c "node dist\\server.cjs"',
     'timeout /t 2 /nobreak >nul',
     'if exist "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe" (',
     '  start "" "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe" --app="http://localhost:3000/" --window-size=1440,900',
+    '  exit /b 0',
+    ')',
+    'if exist "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe" (',
+    '  start "" "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe" --app="http://localhost:3000/" --window-size=1440,900',
     '  exit /b 0',
     ')',
     'start "" "http://localhost:3000/"',

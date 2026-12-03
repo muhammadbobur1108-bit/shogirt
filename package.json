@@ -40,15 +40,18 @@
           "arch": ["x64"]
         }
       ],
-      "icon": "public/desktop-icon.png",
-      "artifactName": "Shogirt-ERP-${version}-${arch}.${ext}"
+      "icon": "public/desktop-icon.png"
     },
     "nsis": {
+      "artifactName": "Shogirt-ERP-Setup-${version}-${arch}.${ext}",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "Shogirt ERP"
+    },
+    "portable": {
+      "artifactName": "Shogirt-ERP-Portable-${version}-${arch}.${ext}"
     }
   },
   "dependencies": {

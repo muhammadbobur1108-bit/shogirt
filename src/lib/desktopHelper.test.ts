@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildWindowsBuildExeBat,
   buildWindowsLauncherBat,
+  buildWindowsStartLocalBat,
   compareSemver,
   sanitizeDesktopAppUrl,
 } from './desktopHelper';
@@ -30,6 +31,12 @@ describe('desktopHelper', () => {
     const bat = buildWindowsBuildExeBat();
     expect(bat).toContain('electron-builder');
     expect(bat).toContain('npm run desktop:pack');
+  });
+
+  it('generates Start-Local-Server batch script restricted to local 127.0.0.1', () => {
+    const bat = buildWindowsStartLocalBat();
+    expect(bat).toContain('SHOGIRT_LOCAL_ONLY=true');
+    expect(bat).toContain('http://localhost:3000/');
   });
 
   it('compares semantic versions accurately', () => {

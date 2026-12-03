@@ -50,6 +50,7 @@ export default function DesktopExeSettingsPanel({
     null | 'exe' | 'kit' | 'launcher'
   >(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [needsRelogin, setNeedsRelogin] = useState<boolean>(false);
   const [showIOSGuide, setShowIOSGuide] = useState<boolean>(false);
 
   const fetchServerVersion = useCallback(async () => {
@@ -128,6 +129,15 @@ export default function DesktopExeSettingsPanel({
         credentials: 'include',
         headers: getAuthHeaders(),
       });
+      if (res.status === 401) {
+        setNeedsRelogin(true);
+        throw new Error(
+          t(
+            'Server qayta ishga tushgani uchun sessiya yangilanishi kerak. «Qayta kirish» tugmasini bosing.',
+            'Сервер был перезапущен, требуется обновить сессию. Нажмите «Войти заново».'
+          )
+        );
+      }
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
         throw new Error(
@@ -138,6 +148,7 @@ export default function DesktopExeSettingsPanel({
             )
         );
       }
+      setNeedsRelogin(false);
 
       const blob = await res.blob();
       const cd = res.headers.get('Content-Disposition') || '';
@@ -169,8 +180,14 @@ export default function DesktopExeSettingsPanel({
     }
   };
 
+  const isLocalHostRuntime =
+    typeof window !== 'undefined' &&
+    (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost');
+
   const runtimeModeLabel = isElectron
-    ? t('Windows Desktop (.EXE)', 'Windows Desktop (.EXE)')
+    ? t('Windows Desktop (.EXE · 127.0.0.1)', 'Windows Desktop (.EXE · 127.0.0.1)')
+    : versionInfo?.localOnlyMode || isLocalHostRuntime
+    ? t('Faqat lokal kompyuter (127.0.0.1)', 'Только локальный ПК (127.0.0.1)')
     : isInstalled
     ? t('Mustaqil Desktop oyna (PWA)', 'Отдельное окно (PWA)')
     : t('Veb-brauzer rejimi', 'Веб-браузер');
@@ -271,8 +288,17 @@ export default function DesktopExeSettingsPanel({
         )}
 
         {downloadError && (
-          <div className="rounded-xl border border-rose-500/40 bg-rose-950/30 px-4 py-3 text-xs text-rose-200">
-            {downloadError}
+          <div className="rounded-xl border border-rose-500/40 bg-rose-950/30 px-4 py-3 text-xs text-rose-200 flex flex-wrap items-center justify-between gap-3">
+            <span>{downloadError}</span>
+            {needsRelogin && (
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent('shogirt:auth-expired'))}
+                className="px-3 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-slate-950 font-bold text-xs cursor-pointer whitespace-nowrap"
+              >
+                {t('Qayta kirish', 'Войти заново')}
+              </button>
+            )}
           </div>
         )}
 
@@ -353,15 +379,15 @@ export default function DesktopExeSettingsPanel({
               <div>
                 3.{' '}
                 {t(
-                  'Papka ichidagi Build-Windows-EXE.bat faylini ikki marta bosing — bir necha daqiqada release\\ papkasida tayyor Shogirt-ERP-x64.exe yaratiladi.',
-                  'Запустите Build-Windows-EXE.bat — через пару минут в папке release\\ появится готовый Shogirt-ERP-x64.exe (установщик и portable).'
+                  'Papka ichidagi Build-Windows-EXE.bat faylini ikki marta bosing — bir necha daqiqada release\\ papkasida faqat lokal kompyuterda (127.0.0.1) ishlaydigan Shogirt-ERP-x64.exe yaratiladi.',
+                  'Запустите Build-Windows-EXE.bat — через пару минут в папке release\\ появится готовый Shogirt-ERP-x64.exe для автономной работы только на этом ПК (127.0.0.1).'
                 )}
               </div>
               <div>
                 4.{' '}
                 {t(
-                  "Node.js o'rnatmasdan darhol oyna sifatida ishlatish uchun o'ng tarafdagi «Windows Ishga Tushirgichni Yuklash (.BAT)» tugmasidan foydalaning.",
-                  'Для мгновенного запуска отдельным окном без Node.js скачайте ярлык (.BAT) в карточке справа.'
+                  "Tezkor lokal ishga tushirish uchun papka ichidagi Start-Local-Server.bat faylini bosing — dastur faqat shu kompyuterda (127.0.0.1:3000) internet va bulutsiz ishlaydi.",
+                  'Для быстрого локального запуска без сборки .exe откройте Start-Local-Server.bat из архива — ERP запустится строго на 127.0.0.1:3000.'
                 )}
               </div>
             </div>

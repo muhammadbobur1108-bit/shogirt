@@ -39,7 +39,7 @@ import TexLogo from './components/TexLogo';
 import NotificationCenter from './components/NotificationCenter';
 import OfflineIndicator from './components/OfflineIndicator';
 import SyncStatusControl from './components/SyncStatusControl';
-import { checkCurrentSession, logoutUser, getAuthHeaders } from './lib/authClient';
+import { checkCurrentSession, clearStoredAuthToken, logoutUser, getAuthHeaders } from './lib/authClient';
 import { enqueueOfflineChange } from './lib/offlineSyncQueue';
 import {
   FactoryLedgerRow,
@@ -191,8 +191,11 @@ export default function App() {
         if (isMounted) {
           if (res.authenticated && res.user) {
             setCurrentUser(res.user);
+          } else if (res.unauthorized) {
+            clearStoredAuthToken();
+            setCurrentUser(null);
           } else {
-            // Also check client cache if server is restarting or offline
+            // Only fall back to client cache if server is temporarily unreachable / offline
             try {
               const sess = sessionStorage.getItem('chust_erp_session_user');
               const rem = localStorage.getItem('chust_erp_remembered_user');
@@ -216,7 +219,16 @@ export default function App() {
       }
     }
     verifyBackendSession();
-    return () => { isMounted = false; };
+
+    const handleAuthExpired = () => {
+      clearStoredAuthToken();
+      setCurrentUser(null);
+    };
+    window.addEventListener('shogirt:auth-expired', handleAuthExpired);
+    return () => {
+      isMounted = false;
+      window.removeEventListener('shogirt:auth-expired', handleAuthExpired);
+    };
   }, []);
 
   // Cross-tab order routing state
