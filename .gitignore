@@ -6,3 +6,5 @@ coverage/
 *.log
 .env*
 !.env.example
+api/_server.mjs
+.shogirt-erp-sessions.json
