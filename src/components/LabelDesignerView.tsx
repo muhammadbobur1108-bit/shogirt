@@ -72,6 +72,7 @@ import {
   MousePointer,
   UploadCloud
 } from 'lucide-react';
+import { ERP_DATA_RESTORED_EVENT } from '../lib/offlineSyncQueue';
 
 // Mahsulot qatori interfeysi
 export interface ProductRow {
@@ -240,17 +241,12 @@ export default function LabelDesignerView({ orders = [], lang = 'uz', currentUse
   // 1. "Конструктор Стикеров", 2. "Штрих-коды и OCR" (интегрировано), 3. "Пакетный импорт (Excel)", 4. "Журнал печати"
   const [mainViewMode, setMainViewMode] = useState<'designer' | 'barcode_ocr' | 'bulk_import' | 'printcenter'>('designer');
 
-  // 2. Mahsulotlar ro'yxati (Demo ma'lumotlarsiz, faqat exceldan qabul qilinadi)
+  // 2. Mahsulotlar ro'yxati (Demo ma'lumotlarsiz, faqat exceldan va foydalanuvchidan qabul qilinadi)
   const [products, setProducts] = useState<ProductRow[]>(() => {
     try {
       const saved = localStorage.getItem('tex_erp_hangtag_products');
       if (saved) {
         const parsed = JSON.parse(saved);
-        // Eski demo zakazlarni tozalash
-        if (Array.isArray(parsed) && parsed.some((p: any) => p.orderNumber === 'ZAK-2026-441')) {
-          localStorage.removeItem('tex_erp_hangtag_products');
-          return [];
-        }
         return Array.isArray(parsed) ? parsed : [];
       }
       return [];
@@ -342,6 +338,32 @@ export default function LabelDesignerView({ orders = [], lang = 'uz', currentUse
       console.warn('Failed to save printer settings:', e);
     }
   }, [printerSettings]);
+
+  useEffect(() => {
+    const handleRestored = () => {
+      try {
+        const savedProducts = localStorage.getItem('tex_erp_hangtag_products');
+        if (savedProducts) {
+          const parsed = JSON.parse(savedProducts);
+          if (Array.isArray(parsed)) setProducts(parsed);
+        }
+        const savedFolders = localStorage.getItem('tex_erp_hangtag_folders');
+        if (savedFolders) {
+          const parsedFolders = JSON.parse(savedFolders);
+          if (Array.isArray(parsedFolders) && parsedFolders.length > 0) setFolders(parsedFolders);
+        }
+        const savedTpls = localStorage.getItem('tex_erp_hangtag_templates');
+        if (savedTpls) {
+          const parsedTpls = JSON.parse(savedTpls);
+          if (Array.isArray(parsedTpls)) setSavedTemplates(parsedTpls);
+        }
+      } catch {
+        // ignore storage parse error
+      }
+    };
+    window.addEventListener(ERP_DATA_RESTORED_EVENT, handleRestored);
+    return () => window.removeEventListener(ERP_DATA_RESTORED_EVENT, handleRestored);
+  }, []);
 
   // 9. Corel-like Workspace & Canvas Navigation (Zoom, Pan, Grid Guides, Direct Edit)
   const [zoomLevel, setZoomLevel] = useState<number>(1.0);

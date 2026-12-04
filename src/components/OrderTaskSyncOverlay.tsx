@@ -1,8 +1,13 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { RefreshCw, CheckSquare, AlertTriangle, CheckCircle2, X, ArrowRight } from 'lucide-react';
+import { RefreshCw, CheckSquare, AlertTriangle, CheckCircle2, X, ArrowRight, ExternalLink } from 'lucide-react';
 import { Order } from '../types';
 import { Language } from '../locales';
 import {
+  WORKSPACE_AUTHORIZED_DOMAINS_URL,
+  WORKSPACE_OAUTH_CONSENT_URL,
+  WorkspaceAuthErrorInfo,
+  formatWorkspaceAuthError,
+  getPreferredWorkspaceEmail,
   initWorkspaceAuth,
   googleWorkspaceSignIn,
   getWorkspaceAccessToken,
@@ -50,6 +55,7 @@ export default function OrderTaskSyncOverlay({
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [isSigningIn, setIsSigningIn] = useState<boolean>(false);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<WorkspaceAuthErrorInfo | null>(null);
 
   // Track previous order statuses/signatures so background transitions into 'tikuv' or 'qadoqlash' are detected live
   const prevOrderStatesRef = useRef<
@@ -179,11 +185,15 @@ export default function OrderTaskSyncOverlay({
   const handleGoogleSignIn = async () => {
     setIsSigningIn(true);
     setSyncError(null);
+    setAuthError(null);
+    const emailHint = getPreferredWorkspaceEmail();
     try {
-      const res = await googleWorkspaceSignIn();
+      const res = await googleWorkspaceSignIn(emailHint, { scopeMode: 'core' });
       setAccessToken(res.accessToken);
     } catch (err: any) {
-      setSyncError(err?.message || 'Sign-in failed');
+      const formatted = formatWorkspaceAuthError(err, emailHint, isUz ? 'uz' : 'ru');
+      setAuthError(formatted);
+      setSyncError(formatted.message);
     } finally {
       setIsSigningIn(false);
     }
@@ -272,9 +282,46 @@ export default function OrderTaskSyncOverlay({
         </div>
 
         {syncError && (
-          <div className="bg-rose-950/70 border border-rose-500/40 text-rose-200 rounded-xl px-3 py-2 text-xs flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
-            <span>{syncError}</span>
+          <div className="bg-rose-950/70 border border-rose-500/40 text-rose-200 rounded-xl px-3 py-2.5 text-xs space-y-2">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+              <span>{syncError}</span>
+            </div>
+            {authError && (
+              <div className="flex flex-wrap items-center gap-3 pl-6 text-[11px]">
+                {authError.isUnauthorizedDomain && (
+                  <a
+                    href={WORKSPACE_AUTHORIZED_DOMAINS_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-emerald-300 underline font-bold"
+                  >
+                    <ExternalLink className="w-3 h-3" />
+                    <span>Firebase → Authorized Domains</span>
+                  </a>
+                )}
+                {authError.needsTestUserHint && (
+                  <a
+                    href={WORKSPACE_OAUTH_CONSENT_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-cyan-300 underline font-bold"
+                  >
+                    <ExternalLink className="w-3 h-3" />
+                    <span>Cloud Console → Test Users</span>
+                  </a>
+                )}
+                {authError.isIpLoopback && typeof window !== 'undefined' && (
+                  <a
+                    href={window.location.href.replace('127.0.0.1', 'localhost')}
+                    className="inline-flex items-center gap-1 text-amber-300 underline font-bold"
+                  >
+                    <ExternalLink className="w-3 h-3" />
+                    <span>{isUz ? 'localhost da ochish' : 'Открыть на localhost'}</span>
+                  </a>
+                )}
+              </div>
+            )}
           </div>
         )}
 

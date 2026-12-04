@@ -270,7 +270,6 @@ export function loadOrdersAndMatrices(): {
   matrices: Record<string, OrderSizeMatrix>;
 } {
   try {
-    const alreadyWiped = localStorage.getItem(DEMO_WIPED_FLAG_KEY) === 'true';
     const rawRowsStr = localStorage.getItem(STORAGE_ROWS_KEY);
     const rawMatricesStr = localStorage.getItem(STORAGE_MATRICES_KEY);
 
@@ -279,24 +278,6 @@ export function loadOrdersAndMatrices(): {
 
     if (!Array.isArray(rows)) rows = [];
     if (!matrices || typeof matrices !== 'object') matrices = {};
-
-    // Единоразовая очистка старых захардкоженных демо-строк (r-1 .. r-34)
-    if (!alreadyWiped) {
-      const hasOnlyOldDemoRows = rows.length > 0 && rows.every(r => typeof r.id === 'string' && /^r-\d+$/.test(r.id));
-      if (hasOnlyOldDemoRows) {
-        rows = [];
-        matrices = {};
-        localStorage.removeItem(STORAGE_ROWS_KEY);
-        localStorage.removeItem(STORAGE_MATRICES_KEY);
-      } else {
-        const filtered = rows.filter(r => !(typeof r.id === 'string' && /^r-\d+$/.test(r.id)));
-        if (filtered.length !== rows.length) {
-          rows = filtered;
-          localStorage.setItem(STORAGE_ROWS_KEY, JSON.stringify(rows));
-        }
-      }
-      localStorage.setItem(DEMO_WIPED_FLAG_KEY, 'true');
-    }
 
     // Нормализация старых presetId в матрицах
     const normalizedMatrices: Record<string, OrderSizeMatrix> = {};

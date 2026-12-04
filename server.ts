@@ -1641,10 +1641,31 @@ app.get("/api/supabase/status", requireAuth, async (_req, res) => {
   });
 });
 
+function hasMeaningfulErpSnapshot(snap: unknown): boolean {
+  if (!snap || typeof snap !== "object") return false;
+  const s = snap as Record<string, unknown>;
+  const countArr = (val: unknown) => (Array.isArray(val) ? val.length : 0);
+  if (
+    countArr(s.ledgerRows) > 0 ||
+    countArr(s.packingRows) > 0 ||
+    countArr(s.waybills) > 0 ||
+    countArr(s.warehouseBoxes) > 0 ||
+    countArr(s.hangtagProducts) > 0
+  ) {
+    return true;
+  }
+  const audit = s.warehouseAudit as Record<string, unknown> | undefined;
+  if (audit && (countArr(audit.sklad) > 0 || countArr(audit.options) > 0)) {
+    return true;
+  }
+  return false;
+}
+
 app.post("/api/supabase/sync", requireAuth, async (req, res) => {
   try {
     const session = (req as any).user as ServerSession;
     const queueItems = Array.isArray(req.body?.queueItems) ? req.body.queueItems : [];
+    const allowEmptyOverwrite = req.body?.allowEmptyOverwrite === true;
     const snapshot =
       req.body?.snapshot && typeof req.body.snapshot === "object"
         ? (req.body.snapshot as Record<string, unknown>)
@@ -1652,6 +1673,10 @@ app.post("/api/supabase/sync", requireAuth, async (req, res) => {
 
     const syncedAt = new Date().toISOString();
     const prevMirror = readServerSyncMirror();
+    const incomingMeaningful = hasMeaningfulErpSnapshot(snapshot);
+    const mirrorMeaningful = hasMeaningfulErpSnapshot(prevMirror.snapshot);
+    let preservedServerSnapshot = false;
+
     const mappedEvents = queueItems.slice(0, 100).map((item: any) => ({
       id: String(item?.id || `ev-${Date.now()}`),
       entityType: String(item?.entityType || "snapshot"),
@@ -1661,30 +1686,59 @@ app.post("/api/supabase/sync", requireAuth, async (req, res) => {
       user: session.fullName || session.username,
     }));
 
+    const supabase = await getSupabase();
+    let existingCloudMeaningful = false;
+    if (supabase && snapshot && !incomingMeaningful && !allowEmptyOverwrite) {
+      try {
+        const { data: existingCloud } = await supabase
+          .from("erp_sync_snapshots")
+          .select("payload")
+          .eq("id", "main_factory_state")
+          .maybeSingle();
+        existingCloudMeaningful = hasMeaningfulErpSnapshot(existingCloud?.payload);
+      } catch {
+        // ignore check failure
+      }
+    }
+
+    const shouldSkipSnapshotOverwrite =
+      Boolean(snapshot) &&
+      !incomingMeaningful &&
+      !allowEmptyOverwrite &&
+      (mirrorMeaningful || existingCloudMeaningful);
+
+    if (shouldSkipSnapshotOverwrite) {
+      preservedServerSnapshot = true;
+    }
+
     const nextMirror: ServerSyncMirrorState = {
       updatedAt: syncedAt,
       updatedBy: session.fullName || session.username,
       syncedQueueTotal: prevMirror.syncedQueueTotal + queueItems.length,
-      snapshot: snapshot || prevMirror.snapshot,
+      snapshot: shouldSkipSnapshotOverwrite
+        ? prevMirror.snapshot
+        : snapshot || prevMirror.snapshot,
       recentEvents: [...mappedEvents, ...prevMirror.recentEvents].slice(0, 50),
     };
     writeServerSyncMirror(nextMirror);
 
-    const supabase = await getSupabase();
     if (!supabase) {
       return res.json({
         success: true,
         mode: "local_server_mirror",
         supabaseConfigured: false,
+        preservedServerSnapshot,
         syncedCount: queueItems.length,
         syncedAt,
-        message: "Server lokal zaxirasiga sinxronlandi (Supabase kalitlari hali sozlanmagan)",
+        message: preservedServerSnapshot
+          ? "Serverdagi mavjud ma'lumotlar saqlab qolindi (bo'sh holat ustidan yozilmadi)"
+          : "Server lokal zaxirasiga sinxronlandi (Supabase kalitlari hali sozlanmagan)",
       });
     }
 
     let supabaseTableMissing = false;
     try {
-      if (snapshot) {
+      if (snapshot && !shouldSkipSnapshotOverwrite) {
         const { error: snapError } = await supabase
           .from("erp_sync_snapshots")
           .upsert(
@@ -1756,6 +1810,7 @@ app.post("/api/supabase/sync", requireAuth, async (req, res) => {
         mode: "supabase_schema_pending",
         supabaseConfigured: true,
         supabaseTableMissing: true,
+        preservedServerSnapshot,
         syncedCount: queueItems.length,
         syncedAt,
         message:
@@ -1768,9 +1823,12 @@ app.post("/api/supabase/sync", requireAuth, async (req, res) => {
       mode: "supabase",
       supabaseConfigured: true,
       supabaseTableMissing: false,
+      preservedServerSnapshot,
       syncedCount: queueItems.length,
       syncedAt,
-      message: "Supabase bilan muvaffaqiyatli sinxronlandi",
+      message: preservedServerSnapshot
+        ? "Bulutdagi oldingi ma'lumotlar himoya qilindi (bo'sh holat ustidan yozilmadi)"
+        : "Supabase bilan muvaffaqiyatli sinxronlandi",
     });
   } catch (err: any) {
     console.error("API /api/supabase/sync error:", err);
@@ -1816,6 +1874,237 @@ app.get("/api/supabase/snapshot", requireAuth, async (_req, res) => {
       error: "Sinxronlangan ma'lumotlarni olishda xatolik: " + err.message,
     });
   }
+});
+
+// ============================================================
+// ERP TEAM CHAT FALLBACK ENDPOINTS (Personal @gmail.com / Offline Google Chat API)
+// ============================================================
+interface ErpChatSpaceRecord {
+  name: string;
+  spaceType: string;
+  displayName: string;
+  threaded: boolean;
+  spaceDetails?: {
+    description?: string;
+  };
+  createdAt: string;
+}
+
+interface ErpChatMessageRecord {
+  name: string;
+  spaceName: string;
+  text: string;
+  createTime: string;
+  threadReply?: boolean;
+  sender: {
+    name: string;
+    displayName: string;
+    type: "HUMAN";
+  };
+  senderUserId: string;
+  thread: {
+    name: string;
+    threadKey?: string;
+  };
+}
+
+interface ErpTeamChatStore {
+  spaces: ErpChatSpaceRecord[];
+  messages: ErpChatMessageRecord[];
+}
+
+const ERP_TEAM_CHAT_PATH = path.join(
+  process.env.SHOGIRT_USER_DATA || process.cwd(),
+  ".shogirt-erp-team-chat.json"
+);
+
+function createDefaultTeamChatStore(): ErpTeamChatStore {
+  return {
+    spaces: [
+      {
+        name: "spaces/erp-general",
+        spaceType: "SPACE",
+        displayName: "Umumiy Jamoa / Командный чат",
+        threaded: true,
+        spaceDetails: {
+          description: "Shogirt ERP jamoaviy muhokama va buyurtmalar kanali",
+        },
+        createdAt: new Date().toISOString(),
+      },
+    ],
+    messages: [],
+  };
+}
+
+let inMemoryTeamChatStore: ErpTeamChatStore | null = null;
+
+function readTeamChatStore(): ErpTeamChatStore {
+  if (inMemoryTeamChatStore) return inMemoryTeamChatStore;
+  try {
+    if (fs.existsSync(ERP_TEAM_CHAT_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(ERP_TEAM_CHAT_PATH, "utf8")) as Partial<ErpTeamChatStore>;
+      if (parsed && Array.isArray(parsed.spaces) && Array.isArray(parsed.messages)) {
+        inMemoryTeamChatStore = {
+          spaces: parsed.spaces.length > 0 ? parsed.spaces : createDefaultTeamChatStore().spaces,
+          messages: parsed.messages,
+        };
+        return inMemoryTeamChatStore;
+      }
+    }
+  } catch {
+    // ignore read error and fall back to default in-memory store
+  }
+  inMemoryTeamChatStore = createDefaultTeamChatStore();
+  return inMemoryTeamChatStore;
+}
+
+function writeTeamChatStore(store: ErpTeamChatStore): void {
+  inMemoryTeamChatStore = store;
+  try {
+    const dir = path.dirname(ERP_TEAM_CHAT_PATH);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(ERP_TEAM_CHAT_PATH, JSON.stringify(store, null, 2), "utf8");
+  } catch {
+    // read-only fs (e.g. Vercel serverless) stays in memory for warm invocations
+  }
+}
+
+app.get("/api/erp-chat/spaces", requireAuth, (_req, res) => {
+  const store = readTeamChatStore();
+  return res.json({ success: true, spaces: store.spaces });
+});
+
+app.post("/api/erp-chat/spaces", requireAuth, (req, res) => {
+  const rawName = typeof req.body?.displayName === "string" ? req.body.displayName.trim() : "";
+  const rawDesc = typeof req.body?.description === "string" ? req.body.description.trim() : "";
+  if (!rawName || rawName.length > 120) {
+    return res.status(400).json({
+      success: false,
+      error: "Kanal nomi kiritilishi shart (maksimal 120 belgi).",
+    });
+  }
+  const store = readTeamChatStore();
+  const slug = rawName
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32);
+  const space: ErpChatSpaceRecord = {
+    name: `spaces/erp-${slug || "ch"}-${crypto.randomBytes(3).toString("hex")}`,
+    spaceType: "SPACE",
+    displayName: rawName,
+    threaded: true,
+    ...(rawDesc ? { spaceDetails: { description: rawDesc.slice(0, 400) } } : {}),
+    createdAt: new Date().toISOString(),
+  };
+  store.spaces.push(space);
+  writeTeamChatStore(store);
+  return res.json({ success: true, space });
+});
+
+app.get("/api/erp-chat/messages", requireAuth, (req, res) => {
+  const spaceName = typeof req.query?.spaceName === "string" ? req.query.spaceName.trim() : "";
+  if (!spaceName) {
+    return res.status(400).json({ success: false, error: "spaceName talab etiladi." });
+  }
+  const store = readTeamChatStore();
+  const messages = store.messages
+    .filter((m) => m.spaceName === spaceName)
+    .slice(-150);
+  return res.json({ success: true, messages });
+});
+
+app.post("/api/erp-chat/messages", requireAuth, (req, res) => {
+  const session = (req as any).user as ServerSession;
+  const spaceName = typeof req.body?.spaceName === "string" ? req.body.spaceName.trim() : "";
+  const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
+  const threadName = typeof req.body?.threadName === "string" ? req.body.threadName.trim() : "";
+  const threadKey = typeof req.body?.threadKey === "string" ? req.body.threadKey.trim() : "";
+
+  if (!spaceName || !text) {
+    return res.status(400).json({
+      success: false,
+      error: "Kanal va xabar matni bo'sh bo'lishi mumkin emas.",
+    });
+  }
+  if (text.length > 4000) {
+    return res.status(400).json({
+      success: false,
+      error: "Xabar matni 4000 belgidan oshmasligi kerak.",
+    });
+  }
+
+  const store = readTeamChatStore();
+  const spaceExists = store.spaces.some((s) => s.name === spaceName);
+  if (!spaceExists) {
+    return res.status(404).json({ success: false, error: "Tanlangan kanal topilmadi." });
+  }
+
+  let resolvedThreadName = threadName;
+  if (!resolvedThreadName && threadKey) {
+    const existingThreadMsg = store.messages.find(
+      (m) => m.spaceName === spaceName && m.thread?.threadKey === threadKey
+    );
+    resolvedThreadName =
+      existingThreadMsg?.thread?.name ||
+      `${spaceName}/threads/${threadKey.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 48)}`;
+  }
+  if (!resolvedThreadName) {
+    resolvedThreadName = `${spaceName}/threads/th-${crypto.randomBytes(4).toString("hex")}`;
+  }
+
+  const isReply = store.messages.some(
+    (m) => m.spaceName === spaceName && m.thread?.name === resolvedThreadName
+  );
+  const messageId = `msg-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
+  const msg: ErpChatMessageRecord = {
+    name: `${spaceName}/messages/${messageId}`,
+    spaceName,
+    text,
+    createTime: new Date().toISOString(),
+    threadReply: isReply,
+    sender: {
+      name: `users/${session.userId}`,
+      displayName: session.fullName || session.username,
+      type: "HUMAN",
+    },
+    senderUserId: session.userId,
+    thread: {
+      name: resolvedThreadName,
+      ...(threadKey ? { threadKey } : {}),
+    },
+  };
+
+  store.messages.push(msg);
+  if (store.messages.length > 1000) {
+    store.messages = store.messages.slice(-1000);
+  }
+  writeTeamChatStore(store);
+  return res.json({ success: true, message: msg });
+});
+
+app.delete("/api/erp-chat/messages", requireAuth, (req, res) => {
+  const session = (req as any).user as ServerSession;
+  const messageName = typeof req.query?.messageName === "string" ? req.query.messageName.trim() : "";
+  if (!messageName) {
+    return res.status(400).json({ success: false, error: "messageName talab etiladi." });
+  }
+  const store = readTeamChatStore();
+  const targetIdx = store.messages.findIndex((m) => m.name === messageName);
+  if (targetIdx < 0) {
+    return res.status(404).json({ success: false, error: "Xabar topilmadi." });
+  }
+  const targetMsg = store.messages[targetIdx];
+  const isAdmin = session.role === "super_admin" || session.role === "admin";
+  if (!isAdmin && targetMsg.senderUserId !== session.userId) {
+    return res.status(403).json({
+      success: false,
+      error: "Faqat o'z xabaringizni yoki administrator xabarini o'chirishingiz mumkin.",
+    });
+  }
+  store.messages.splice(targetIdx, 1);
+  writeTeamChatStore(store);
+  return res.json({ success: true });
 });
 
 // Guarantee API routes never fall through to SPA index.html (prevents HTTP 200 HTML errors)

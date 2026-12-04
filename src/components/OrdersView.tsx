@@ -82,6 +82,8 @@ import {
 } from '../lib/ordersSizeStore';
 import GoogleSheetsStageImport from './GoogleSheetsStageImport';
 import { TEX_SHEETS_SYNCED_EVENT } from '../services/googleSheetsService';
+import { ERP_DATA_RESTORED_EVENT } from '../lib/offlineSyncQueue';
+import { captureSafetySnapshot } from '../lib/dataProtection';
 
 export type { FactoryLedgerRow, SizePresetId, SizeCellValues, OrderSizeMatrix };
 export { DEFAULT_MONTHS, INITIAL_FACTORY_DATA };
@@ -641,10 +643,25 @@ export default function OrdersView(props: OrdersViewProps) {
       } catch {
         // ignore storage read error
       }
+      try {
+        const rawImg = localStorage.getItem(STORAGE_IMAGES_KEY);
+        if (rawImg) {
+          const parsedImg = JSON.parse(rawImg);
+          if (parsedImg && typeof parsedImg === 'object') {
+            setModelImages(parsedImg);
+          }
+        }
+      } catch {
+        // ignore storage read error
+      }
       setHasUnsavedChanges(false);
     };
     window.addEventListener(TEX_SHEETS_SYNCED_EVENT, handleSheetsSynced);
-    return () => window.removeEventListener(TEX_SHEETS_SYNCED_EVENT, handleSheetsSynced);
+    window.addEventListener(ERP_DATA_RESTORED_EVENT, handleSheetsSynced);
+    return () => {
+      window.removeEventListener(TEX_SHEETS_SYNCED_EVENT, handleSheetsSynced);
+      window.removeEventListener(ERP_DATA_RESTORED_EVENT, handleSheetsSynced);
+    };
   }, []);
 
   // Переход из Дашборда к конкретному заказу в «Размеры по заказу»
@@ -2234,6 +2251,7 @@ export default function OrdersView(props: OrdersViewProps) {
     }
 
     if (isClearAllConfirmOpen) {
+      void captureSafetySnapshot('pre_reset', "Zakazlar jadvalini 0 dan tozalashdan oldin");
       setLedgerRows([]);
       setSizeMatrices({});
       setEntrySessionRowIds([]);
@@ -2243,7 +2261,7 @@ export default function OrdersView(props: OrdersViewProps) {
       setFolderToDelete(null);
       setDeletePassword('');
       setDeletePasswordError('');
-      showNotice(lang === 'uz' ? "Barcha zakazlar tozalandi!" : 'Все заказы полностью очищены!');
+      showNotice(lang === 'uz' ? "Avto-zaxira saqlandi va zakazlar tozalandi!" : 'Авто-бэкап сохранён, заказы очищены!');
       return;
     }
 

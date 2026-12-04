@@ -13,7 +13,9 @@ import {
 } from 'lucide-react';
 import { Language } from '../locales';
 import {
+  WORKSPACE_AUTHORIZED_DOMAINS_URL,
   WORKSPACE_OAUTH_CONSENT_URL,
+  WorkspaceAuthErrorInfo,
   formatWorkspaceAuthError,
   getPreferredWorkspaceEmail,
   getWorkspaceAccessToken,
@@ -94,7 +96,8 @@ export default function GoogleSheetsStageImport({
   const [internalToken, setInternalToken] = useState<string | null>(null);
   const effectiveToken = externalAccessToken || internalToken;
   const [isLoggingIn, setIsLoggingIn] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<WorkspaceAuthErrorInfo | null>(null);
+  const [copiedDomain, setCopiedDomain] = useState(false);
 
   const [bindings, setBindings] = useState<StageSheetBindingsMap>(() =>
     loadStageSheetBindings()
@@ -213,17 +216,28 @@ export default function GoogleSheetsStageImport({
   const handleGoogleSignIn = async () => {
     setIsLoggingIn(true);
     setAuthError(null);
+    setCopiedDomain(false);
     const emailHint = getPreferredWorkspaceEmail();
     try {
-      const res = await googleWorkspaceSignIn(emailHint);
+      const res = await googleWorkspaceSignIn(emailHint, { scopeMode: 'core' });
       setInternalToken(res.accessToken);
       onAccessTokenObtained?.(res.accessToken);
     } catch (err: any) {
       const formatted = formatWorkspaceAuthError(err, emailHint, isUz ? 'uz' : 'ru');
-      setAuthError(formatted.message);
+      setAuthError(formatted);
       notify('error', formatted.message);
     } finally {
       setIsLoggingIn(false);
+    }
+  };
+
+  const handleCopyUnauthorizedDomain = async (host: string) => {
+    try {
+      await navigator.clipboard.writeText(host);
+      setCopiedDomain(true);
+      setTimeout(() => setCopiedDomain(false), 2500);
+    } catch {
+      // ignore clipboard errors
     }
   };
 
@@ -566,17 +580,61 @@ export default function GoogleSheetsStageImport({
         </div>
 
         {authError && (
-          <div className="bg-rose-950/70 border border-rose-500/40 text-rose-200 rounded-xl px-3 py-2 text-[11px] flex flex-wrap items-center justify-between gap-2">
-            <span>{authError}</span>
-            <a
-              href={WORKSPACE_OAUTH_CONSENT_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-cyan-300 underline font-bold"
-            >
-              <span>Cloud Console</span>
-              <ExternalLink className="w-3 h-3" />
-            </a>
+          <div className="bg-rose-950/70 border border-rose-500/40 text-rose-200 rounded-xl px-3 py-2.5 text-[11px] space-y-2">
+            <p className="leading-relaxed">{authError.message}</p>
+            {authError.isUnauthorizedDomain && authError.unauthorizedHost && (
+              <div className="bg-slate-950/80 border border-rose-500/30 rounded-lg p-2 flex items-center justify-between gap-2 max-w-md">
+                <code className="text-[11px] font-mono text-amber-300 truncate">
+                  {authError.unauthorizedHost}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyUnauthorizedDomain(authError.unauthorizedHost!)}
+                  className="px-2 py-1 rounded bg-cyan-600/30 hover:bg-cyan-600/50 text-cyan-200 text-[10px] font-bold cursor-pointer shrink-0"
+                >
+                  {copiedDomain
+                    ? isUz
+                      ? 'Nusxalandi'
+                      : 'Скопировано'
+                    : isUz
+                      ? 'Domenni nusxalash'
+                      : 'Копировать домен'}
+                </button>
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-3">
+              {authError.isUnauthorizedDomain && (
+                <a
+                  href={WORKSPACE_AUTHORIZED_DOMAINS_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-emerald-300 underline font-bold"
+                >
+                  <span>Firebase → Authorized Domains</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
+              {authError.needsTestUserHint && (
+                <a
+                  href={WORKSPACE_OAUTH_CONSENT_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-cyan-300 underline font-bold"
+                >
+                  <span>Cloud Console → Test Users</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
+              {authError.isIpLoopback && typeof window !== 'undefined' && (
+                <a
+                  href={window.location.href.replace('127.0.0.1', 'localhost')}
+                  className="inline-flex items-center gap-1 text-amber-300 underline font-bold"
+                >
+                  <span>{isUz ? 'localhost da ochish' : 'Открыть на localhost'}</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
+            </div>
           </div>
         )}
 

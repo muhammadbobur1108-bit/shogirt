@@ -53,6 +53,7 @@ import WaybillTab from './nakladnoy/WaybillTab';
 import DefectCheckTab from './nakladnoy/DefectCheckTab';
 import MarkingTemplatesTab, { MarkingTemplatesTabHandle } from './nakladnoy/MarkingTemplatesTab';
 import WaybillsRegistryTab from './nakladnoy/WaybillsRegistryTab';
+import { ERP_DATA_RESTORED_EVENT } from '../lib/offlineSyncQueue';
 
 export type NakladnoySectionId =
   | 'packing_list'
@@ -127,8 +128,29 @@ export default function NakladnoyView({
 
   useEffect(() => {
     const sync = () => setStoreSnapshot(loadOrdersAndMatrices());
+    const syncAll = () => {
+      sync();
+      setPackingRows(loadPackingRows());
+      setSavedWaybills(loadSavedWaybills());
+      setSignatories(loadSignatories());
+      try {
+        const raw = localStorage.getItem(NAKLADNOY_STORAGE_KEYS.ACTIVE_WAYBILL);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          setActiveWaybill(parsed && Array.isArray(parsed.rows) ? parsed : null);
+        } else {
+          setActiveWaybill(null);
+        }
+      } catch {
+        // ignore
+      }
+    };
     window.addEventListener(TEX_ORDERS_UPDATED_EVENT, sync);
-    return () => window.removeEventListener(TEX_ORDERS_UPDATED_EVENT, sync);
+    window.addEventListener(ERP_DATA_RESTORED_EVENT, syncAll);
+    return () => {
+      window.removeEventListener(TEX_ORDERS_UPDATED_EVENT, sync);
+      window.removeEventListener(ERP_DATA_RESTORED_EVENT, syncAll);
+    };
   }, []);
 
   const liveLedgerRows = propLedgerRows && propLedgerRows.length > 0 ? propLedgerRows : storeSnapshot.rows;

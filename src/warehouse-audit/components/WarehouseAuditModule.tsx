@@ -16,8 +16,11 @@ import {
   X,
   CheckCircle2,
   AlertCircle,
+  AlertTriangle,
   Info,
 } from 'lucide-react';
+import { ERP_DATA_RESTORED_EVENT } from '../../lib/offlineSyncQueue';
+import { captureSafetySnapshot } from '../../lib/dataProtection';
 import {
   AuditPageId,
   AuditSettings,
@@ -93,6 +96,18 @@ export default function WarehouseAuditModule() {
     }, 4000);
   }, []);
 
+  const [sampleConfirmOpen, setSampleConfirmOpen] = useState(false);
+
+  const loadFromIndexedDb = useCallback(() => {
+    return warehouseAuditStorage
+      .loadAll()
+      .then(data => {
+        setHistory({ past: [], present: data.sklad, future: [] });
+        setOptionRows(data.options);
+        setSettings(data.settings);
+      });
+  }, []);
+
   // IndexedDB dan boshlang'ich yuklash
   useEffect(() => {
     let mounted = true;
@@ -111,10 +126,16 @@ export default function WarehouseAuditModule() {
       .finally(() => {
         if (mounted) setIsLoading(false);
       });
+
+    const onErpRestored = () => {
+      void loadFromIndexedDb();
+    };
+    window.addEventListener(ERP_DATA_RESTORED_EVENT, onErpRestored);
     return () => {
       mounted = false;
+      window.removeEventListener(ERP_DATA_RESTORED_EVENT, onErpRestored);
     };
-  }, [showNotice]);
+  }, [showNotice, loadFromIndexedDb]);
 
   // Tema sinxronizatsiyasi (.dark class documentElement ga ham qo'yiladi)
   useEffect(() => {
@@ -329,53 +350,18 @@ export default function WarehouseAuditModule() {
     []
   );
 
-  // Namuna ma'lumot yuklash (foydalanuvchi bo'sh jadvalda sinab ko'rishi uchun)
-  const handleLoadSampleData = useCallback(() => {
-    const yesterday = getYesterdayDdMmYyyy();
-    const sampleOptions: OptionRow[] = [
-      createEmptyOptionRow({
-        id: 'opt-smp-1',
-        Заказ: 'MOS-2610.01',
-        Этикетка: 'LC Waikiki',
-        Модель: 'FN-OW.Blk',
-        Наименование: 'Футболка мужская',
-        Описание: 'Кулирка 100% хлопок',
-        Группа: 'Мужская',
-        Документ: 'Д-101',
-        Цвет: 'Черный|Blk',
-        'Кол.кор.': '40',
-        Фабрика: 'Chust',
-        Упаковка: 'Пакет',
-        'Цвет бирки': 'Белый',
-        Надпись: 'Made in Uzbekistan',
-        Примечание: 'Основной',
-      }),
-      createEmptyOptionRow({
-        id: 'opt-smp-2',
-        Заказ: 'TM-2609.55',
-        Этикетка: 'TodoModa',
-        Модель: 'FT-OW-61.Wht',
-        Наименование: 'Толстовка',
-        Описание: 'Футер 3-нитка',
-        Группа: 'Женская',
-        Документ: 'ТМ-55',
-        Цвет: 'Белый, Молочный',
-        'Кол.кор.': '25',
-        Фабрика: 'Chust',
-        Упаковка: 'Коробка',
-        'Цвет бирки': 'Синий',
-        Надпись: 'TodoModa ТМ',
-        Примечание: '',
-      }),
-    ];
-
-    const sampleSklad: SkladRow[] = [
-      createEmptySkladRow(
-        {
-          id: 'skl-smp-1',
-          Выд: 'Да',
-          '№ тары': '1001',
-          Сорт: '1-сорт',
+  const applySampleData = useCallback(
+    async (mode: 'merge' | 'replace') => {
+      if (skladRows.length > 0 || optionRows.length > 0) {
+        await captureSafetySnapshot(
+          'pre_sample',
+          'Ombor auditi namuna yuklashdan oldin'
+        );
+      }
+      const yesterday = getYesterdayDdMmYyyy();
+      const sampleOptions: OptionRow[] = [
+        createEmptyOptionRow({
+          id: 'opt-smp-1',
           Заказ: 'MOS-2610.01',
           Этикетка: 'LC Waikiki',
           Модель: 'FN-OW.Blk',
@@ -383,101 +369,171 @@ export default function WarehouseAuditModule() {
           Описание: 'Кулирка 100% хлопок',
           Группа: 'Мужская',
           Документ: 'Д-101',
-          Цвет: 'Черный',
-          M: '10',
-          L: '15',
-          XL: '15',
-          Всего: '40',
+          Цвет: 'Черный|Blk',
           'Кол.кор.': '40',
           Фабрика: 'Chust',
           Упаковка: 'Пакет',
           'Цвет бирки': 'Белый',
           Надпись: 'Made in Uzbekistan',
-          'Дата упак.': yesterday,
-          'Дата склад.': yesterday,
           Примечание: 'Основной',
-        },
-        yesterday
-      ),
-      createEmptySkladRow(
-        {
-          id: 'skl-smp-2',
-          Выд: 'Да',
-          '№ тары': '1002',
-          Сорт: '1-сорт',
-          Заказ: 'MОS-2610.01', // Kirill 'О'
-          Этикетка: 'LC Waikiki ', // Ortiqcha probel
-          Модель: 'FN-OW.BLK', // Rang qisqartmasi BLK -> Blk
-          Наименование: 'Футболка мужская',
-          Описание: 'Кулирка 100% хлопок',
-          Группа: 'Мужская',
-          Документ: 'Д-101',
-          Цвет: 'черный', // Case farqi
-          M: '20',
-          L: '20',
-          Всего: '40',
-          'Кол.кор.': '40',
-          Фабрика: 'Chust',
-          Упаковка: 'Пакет',
-          'Цвет бирки': 'Белый',
-          Надпись: 'Made in Uzbekistan',
-          'Дата упак.': '01.01.2026',
-          'Дата склад.': yesterday,
-          Примечание: 'Основной',
-        },
-        yesterday
-      ),
-      createEmptySkladRow(
-        {
-          id: 'skl-smp-3',
-          Выд: '',
-          '№ тары': '1003',
-          Сорт: '4-сорт', // Noto'g'ri sort
+        }),
+        createEmptyOptionRow({
+          id: 'opt-smp-2',
           Заказ: 'TM-2609.55',
           Этикетка: 'TodoModa',
-          Модель: 'FT-OW-61.WHT', // WHT -> Wht
+          Модель: 'FT-OW-61.Wht',
           Наименование: 'Толстовка',
           Описание: 'Футер 3-нитка',
           Группа: 'Женская',
           Документ: 'ТМ-55',
-          Цвет: 'Белый',
-          S: '10',
-          M: '15',
-          Всего: '25',
+          Цвет: 'Белый, Молочный',
           'Кол.кор.': '25',
           Фабрика: 'Chust',
           Упаковка: 'Коробка',
           'Цвет бирки': 'Синий',
           Надпись: 'TodoModa ТМ',
-          'Дата упак.': yesterday,
-          'Дата склад.': yesterday,
-        },
-        yesterday
-      ),
-      createEmptySkladRow(
-        {
-          id: 'skl-smp-4',
-          Выд: '',
-          '№ тары': '1004',
-          Сорт: '1-сорт',
-          Заказ: 'NEW-777', // Опцияда yo'q zakaz
-          Модель: 'POLO.Red',
-          Цвет: 'Красный',
-          L: '30',
-          Всего: '30',
-          'Дата упак.': yesterday,
-          'Дата склад.': yesterday,
-        },
-        yesterday
-      ),
-    ];
+          Примечание: '',
+        }),
+      ];
 
-    setOptionRows(sampleOptions);
-    handleCommitSkladRows(sampleSklad);
-    updateSettings(prev => ({ ...prev, expectedDate: yesterday }));
-    warehouseAuditStorage.replaceAllOptions(sampleOptions).catch(() => {});
-    showNotice("Tekshiruv namuna ma'lumotlari yuklandi.", 'success');
-  }, [updateSettings, handleCommitSkladRows, showNotice]);
+      const sampleSklad: SkladRow[] = [
+        createEmptySkladRow(
+          {
+            id: 'skl-smp-1',
+            Выд: 'Да',
+            '№ тары': '1001',
+            Сорт: '1-сорт',
+            Заказ: 'MOS-2610.01',
+            Этикетка: 'LC Waikiki',
+            Модель: 'FN-OW.Blk',
+            Наименование: 'Футболка мужская',
+            Описание: 'Кулирка 100% хлопок',
+            Группа: 'Мужская',
+            Документ: 'Д-101',
+            Цвет: 'Черный',
+            M: '10',
+            L: '15',
+            XL: '15',
+            Всего: '40',
+            'Кол.кор.': '40',
+            Фабрика: 'Chust',
+            Упаковка: 'Пакет',
+            'Цвет бирки': 'Белый',
+            Надпись: 'Made in Uzbekistan',
+            'Дата упак.': yesterday,
+            'Дата склад.': yesterday,
+            Примечание: 'Основной',
+          },
+          yesterday
+        ),
+        createEmptySkladRow(
+          {
+            id: 'skl-smp-2',
+            Выд: 'Да',
+            '№ тары': '1002',
+            Сорт: '1-сорт',
+            Заказ: 'MОS-2610.01',
+            Этикетка: 'LC Waikiki ',
+            Модель: 'FN-OW.BLK',
+            Наименование: 'Футболка мужская',
+            Описание: 'Кулирка 100% хлопок',
+            Группа: 'Мужская',
+            Документ: 'Д-101',
+            Цвет: 'черный',
+            M: '20',
+            L: '20',
+            Всего: '40',
+            'Кол.кор.': '40',
+            Фабрика: 'Chust',
+            Упаковка: 'Пакет',
+            'Цвет бирки': 'Белый',
+            Надпись: 'Made in Uzbekistan',
+            'Дата упак.': '01.01.2026',
+            'Дата склад.': yesterday,
+            Примечание: 'Основной',
+          },
+          yesterday
+        ),
+        createEmptySkladRow(
+          {
+            id: 'skl-smp-3',
+            Выд: '',
+            '№ тары': '1003',
+            Сорт: '4-сорт',
+            Заказ: 'TM-2609.55',
+            Этикетка: 'TodoModa',
+            Модель: 'FT-OW-61.WHT',
+            Наименование: 'Толстовка',
+            Описание: 'Футер 3-нитка',
+            Группа: 'Женская',
+            Документ: 'ТМ-55',
+            Цвет: 'Белый',
+            S: '10',
+            M: '15',
+            Всего: '25',
+            'Кол.кор.': '25',
+            Фабрика: 'Chust',
+            Упаковка: 'Коробка',
+            'Цвет бирки': 'Синий',
+            Надпись: 'TodoModa ТМ',
+            'Дата упак.': yesterday,
+            'Дата склад.': yesterday,
+          },
+          yesterday
+        ),
+        createEmptySkladRow(
+          {
+            id: 'skl-smp-4',
+            Выд: '',
+            '№ тары': '1004',
+            Сорт: '1-сорт',
+            Заказ: 'NEW-777',
+            Модель: 'POLO.Red',
+            Цвет: 'Красный',
+            L: '30',
+            Всего: '30',
+            'Дата упак.': yesterday,
+            'Дата склад.': yesterday,
+          },
+          yesterday
+        ),
+      ];
+
+      if (mode === 'merge') {
+        const existingOptIds = new Set(optionRows.map(o => o.id));
+        const nextOptions = [
+          ...optionRows,
+          ...sampleOptions.filter(o => !existingOptIds.has(o.id)),
+        ];
+        const existingSkladIds = new Set(skladRows.map(s => s.id));
+        const nextSklad = [
+          ...skladRows,
+          ...sampleSklad.filter(s => !existingSkladIds.has(s.id)),
+        ];
+        setOptionRows(nextOptions);
+        handleCommitSkladRows(nextSklad);
+        warehouseAuditStorage.replaceAllOptions(nextOptions).catch(() => {});
+        showNotice("Namuna ma'lumotlar mavjud qatorlarga qo'shildi (avto-zaxira saqlandi).", 'success');
+      } else {
+        setOptionRows(sampleOptions);
+        handleCommitSkladRows(sampleSklad);
+        updateSettings(prev => ({ ...prev, expectedDate: yesterday }));
+        warehouseAuditStorage.replaceAllOptions(sampleOptions).catch(() => {});
+        showNotice("Tekshiruv namuna ma'lumotlari yuklandi (avvalgi holat zaxirada saqlandi).", 'success');
+      }
+      setSampleConfirmOpen(false);
+    },
+    [skladRows, optionRows, updateSettings, handleCommitSkladRows, showNotice]
+  );
+
+  // Namuna ma'lumot yuklash (agar bazada real ma'lumot bo'lsa, albatta tasdiq so'raydi)
+  const handleLoadSampleData = useCallback(() => {
+    if (skladRows.length > 0 || optionRows.length > 0) {
+      setSampleConfirmOpen(true);
+      return;
+    }
+    void applySampleData('replace');
+  }, [skladRows.length, optionRows.length, applySampleData]);
 
   // JSON zaxira nusxasi yuklab olish
   const handleDownloadJsonBackup = () => {
@@ -498,6 +554,7 @@ export default function WarehouseAuditModule() {
     e.target.value = '';
     if (!file) return;
     try {
+      await captureSafetySnapshot('pre_restore', `Ombor auditi zaxira tiklashdan oldin (${file.name})`);
       const lower = file.name.toLowerCase();
       if (lower.endsWith('.json')) {
         const text = await file.text();
@@ -895,6 +952,53 @@ export default function WarehouseAuditModule() {
             </button>
           </div>
           <div className="flex-1" onClick={() => setMobileNavOpen(false)} />
+        </div>
+      )}
+
+      {sampleConfirmOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="p-2 rounded-xl bg-amber-500/15 text-amber-500 shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Mavjud ma&apos;lumotlarni himoya qilish
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Jadvalda hozir{' '}
+                  <strong className="tabular-nums">{skladRows.length}</strong> ta Склад va{' '}
+                  <strong className="tabular-nums">{optionRows.length}</strong> ta Опция yozuvi mavjud.
+                  Namuna yuklashda 2 ta test zakaz (MOS-2610.01, TM-2609.55) qo&apos;shiladi.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() => void applySampleData('merge')}
+                className="w-full py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
+              >
+                Mavjudlarni saqlab, namunani qo&apos;shish (Tavsiya)
+              </button>
+              <button
+                type="button"
+                onClick={() => void applySampleData('replace')}
+                className="w-full py-2 px-3 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/60 border border-slate-300 dark:border-slate-700 text-rose-600 dark:text-rose-300 text-xs font-semibold cursor-pointer"
+              >
+                Avto-zaxira olib, namunaga almashtirish
+              </button>
+              <button
+                type="button"
+                onClick={() => setSampleConfirmOpen(false)}
+                className="w-full py-2 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 text-xs font-medium cursor-pointer"
+              >
+                Bekor qilish
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

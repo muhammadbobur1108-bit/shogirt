@@ -15,6 +15,7 @@ import {
   notifyOrdersStoreUpdated,
   recalcLedgerRowFromMatrix,
 } from '../lib/ordersSizeStore';
+import { captureSafetySnapshot } from '../lib/dataProtection';
 import {
   DriveSpreadsheetSummary,
   GoogleSpreadsheetMetadata,
@@ -1151,6 +1152,10 @@ export function importSheetRowsIntoErpStore(
 
   if (hasChanges) {
     try {
+      void captureSafetySnapshot(
+        'pre_import',
+        `Google Sheets importidan oldin (${mode === 'replace_all' ? 'to‘liq almashtirish' : 'yangilash'})`
+      );
       localStorage.setItem(STORAGE_ROWS_KEY, JSON.stringify(nextRows));
       localStorage.setItem(STORAGE_MATRICES_KEY, JSON.stringify(nextMatrices));
       if (addedMonths.length > 0) {

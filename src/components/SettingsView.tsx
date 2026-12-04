@@ -56,9 +56,23 @@ import {
   Mountain,
   Trees,
   Lock,
-  Laptop
+  Laptop,
+  Upload,
+  Clock,
+  Trash2
 } from 'lucide-react';
 import { getDeletePassword, saveDeletePassword } from '../lib/ordersSizeStore';
+import { SafetySnapshotSummary } from '../lib/offlineSyncQueue';
+import {
+  ParsedErpBackupResult,
+  applyErpSnapshotSafely,
+  buildFullErpSyncSnapshotWithAudit,
+  captureSafetySnapshot,
+  deleteSafetySnapshot,
+  getSafetySnapshotById,
+  listSafetySnapshots,
+  parseErpBackupJson
+} from '../lib/dataProtection';
 import { WeatherEffect } from './WeatherOverlay';
 import {
   AnnouncementBadgeType,
@@ -163,6 +177,33 @@ export default function SettingsView({
     byteSize: 0
   });
 
+  // JSON Backup Restore & Safety Snapshots state
+  const restoreFileInputRef = React.useRef<HTMLInputElement | null>(null);
+  const [pendingRestore, setPendingRestore] = useState<{
+    fileName: string;
+    parsed: ParsedErpBackupResult;
+  } | null>(null);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
+  const [isRestoring, setIsRestoring] = useState(false);
+  const [safetySnapshots, setSafetySnapshots] = useState<SafetySnapshotSummary[]>([]);
+  const [snapshotsLoading, setSnapshotsLoading] = useState(false);
+
+  const loadSnapshotsList = React.useCallback(async () => {
+    setSnapshotsLoading(true);
+    try {
+      const list = await listSafetySnapshots();
+      setSafetySnapshots(list);
+    } finally {
+      setSnapshotsLoading(false);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    if (activeSubTab === 'data') {
+      void loadSnapshotsList();
+    }
+  }, [activeSubTab, loadSnapshotsList]);
+
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => {
@@ -266,56 +307,160 @@ export default function SettingsView({
     );
   };
 
-  // Export complete system as full bundle JSON
+  // Export complete system as full lossless bundle JSON
   const handleExportFullBackup = () => {
     setBackupLoading(true);
     setBackupDone(false);
 
-    setTimeout(() => {
-      const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-      const fileName = `shogirt_erp_full_backup_${timestamp}.json`;
+    void (async () => {
+      try {
+        const rawSnapshot = await buildFullErpSyncSnapshotWithAudit();
+        const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+        const fileName = `shogirt_erp_full_backup_${timestamp}.json`;
 
-      const fullPayload = {
-        appName: 'Shogirt ERP',
-        exportType: 'full_system_backup',
-        version: '2.5.0',
-        exportedAt: new Date().toISOString(),
-        exportedBy: currentUser?.fullName || 'Tizim administratori',
-        userRole: currentUser?.role || 'super_admin',
-        summary: {
-          totalOrders: orders.length,
-          totalInventoryItems: inventory.length,
-          totalWarehouseBoxes: boxes.length,
-          totalCustomers: customers.length,
-          totalDefects: defects.length,
-          totalPrintTasks: printTasks.length,
-          totalUsers: users.length,
-          totalAuditLogs: auditLogs.length,
-          totalRecordsCombined: orders.length + inventory.length + boxes.length + customers.length + defects.length + printTasks.length + users.length + auditLogs.length
-        },
-        sections: {
-          orders: { count: orders.length, items: orders },
-          inventory: { count: inventory.length, items: inventory },
-          warehouseBoxes: { count: boxes.length, items: boxes },
-          customers: { count: customers.length, items: customers },
-          defects: { count: defects.length, items: defects },
-          printTasks: { count: printTasks.length, items: printTasks },
-          users: { count: users.length, items: users },
-          auditLogs: { count: auditLogs.length, items: auditLogs }
-        }
-      };
+        const fullPayload = {
+          appName: 'Shogirt ERP',
+          exportType: 'full_system_backup',
+          version: '3.0.0',
+          exportedAt: new Date().toISOString(),
+          exportedBy: currentUser?.fullName || 'Tizim administratori',
+          userRole: currentUser?.role || 'super_admin',
+          summary: {
+            totalOrders: rawSnapshot.ledgerRows.length || orders.length,
+            totalInventoryItems: inventory.length,
+            totalWarehouseBoxes: rawSnapshot.warehouseBoxes.length || boxes.length,
+            totalPackingRows: rawSnapshot.packingRows.length,
+            totalWaybills: rawSnapshot.waybills.length,
+            totalAuditSkladRows: rawSnapshot.warehouseAudit?.sklad?.length || 0,
+            totalAuditOptionRows: rawSnapshot.warehouseAudit?.options?.length || 0,
+            totalCustomers: customers.length,
+            totalDefects: defects.length,
+            totalPrintTasks: printTasks.length,
+            totalUsers: rawSnapshot.users.length || users.length,
+            totalAuditLogs: auditLogs.length,
+            totalRecordsCombined:
+              (rawSnapshot.ledgerRows.length || orders.length) +
+              rawSnapshot.packingRows.length +
+              rawSnapshot.waybills.length +
+              (rawSnapshot.warehouseBoxes.length || boxes.length) +
+              (rawSnapshot.warehouseAudit?.sklad?.length || 0) +
+              (rawSnapshot.warehouseAudit?.options?.length || 0) +
+              (rawSnapshot.users.length || users.length) +
+              auditLogs.length
+          },
+          sections: {
+            orders: { count: orders.length, items: orders },
+            inventory: { count: inventory.length, items: inventory },
+            warehouseBoxes: { count: boxes.length, items: boxes },
+            customers: { count: customers.length, items: customers },
+            defects: { count: defects.length, items: defects },
+            printTasks: { count: printTasks.length, items: printTasks },
+            users: { count: users.length, items: users },
+            auditLogs: { count: auditLogs.length, items: auditLogs }
+          },
+          rawSnapshot
+        };
 
-      const jsonString = JSON.stringify(fullPayload, null, 2);
-      downloadJsonFile(fileName, jsonString);
+        const jsonString = JSON.stringify(fullPayload, null, 2);
+        downloadJsonFile(fileName, jsonString);
 
-      setBackupLoading(false);
-      setBackupDone(true);
+        setBackupDone(true);
+        showToast(
+          lang === 'uz'
+            ? "Barcha bo'limlar (zakazlar, nakladnoy, ombor, stikerlar) to'liq JSON faylga yuklandi!"
+            : 'Все разделы (заказы, накладные, склад, стикеры) выгружены в полный JSON-бэкап!'
+        );
+      } catch (err: any) {
+        showToast(err?.message || 'Backup error');
+      } finally {
+        setBackupLoading(false);
+      }
+    })();
+  };
+
+  const handleSelectRestoreFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setRestoreError(null);
+    try {
+      const text = await file.text();
+      const parsed = parseErpBackupJson(text);
+      setPendingRestore({ fileName: file.name, parsed });
+    } catch (err: any) {
+      setPendingRestore(null);
+      setRestoreError(err?.message || (lang === 'uz' ? "Faylni o'qib bo'lmadi." : 'Не удалось прочитать файл.'));
+    }
+  };
+
+  const handleConfirmRestoreJson = async (mode: 'merge' | 'replace') => {
+    if (!pendingRestore) return;
+    setIsRestoring(true);
+    try {
+      const res = await applyErpSnapshotSafely(pendingRestore.parsed.snapshot, {
+        mode,
+        reason: 'pre_restore',
+        label: `JSON tiklashdan oldin (${pendingRestore.fileName})`,
+      });
+      setPendingRestore(null);
+      await loadSnapshotsList();
+      showToast(
+        mode === 'merge'
+          ? (lang === 'uz'
+              ? `Xavfsiz birlashtirildi! Jami ${res.counts.orders} zakaz, ${res.counts.packingRows} tara mavjud.`
+              : `Безопасно объединено! Всего заказов: ${res.counts.orders}, тар: ${res.counts.packingRows}.`)
+          : (lang === 'uz'
+              ? `Zaxira fayldan tiklandi! (${res.counts.orders} zakaz, ${res.counts.packingRows} tara).`
+              : `Восстановлено из файла! (${res.counts.orders} заказов, ${res.counts.packingRows} тар).`)
+      );
+    } catch (err: any) {
+      setRestoreError(err?.message || 'Restore error');
+    } finally {
+      setIsRestoring(false);
+    }
+  };
+
+  const handleCreateManualSnapshot = async () => {
+    const saved = await captureSafetySnapshot(
+      'manual',
+      lang === 'uz' ? "Qo'lda saqlangan nazorat nuqtasi" : 'Ручная контрольная точка'
+    );
+    await loadSnapshotsList();
+    if (saved) {
       showToast(
         lang === 'uz'
-          ? "Барча 8 та бўлим маълумотлари тўлиқ JSON архиви кўринишида юклаб олинди!"
-          : "Все 8 разделов успешно выгружены в полный резервный JSON-файл!"
+          ? `Nazorat nuqtasi saqlandi (${saved.counts.orders} zakaz).`
+          : `Контрольная точка сохранена (${saved.counts.orders} заказов).`
       );
-    }, 700);
+    }
+  };
+
+  const handleRestoreSafetySnapshot = async (id: string, mode: 'merge' | 'replace') => {
+    const rec = await getSafetySnapshotById(id);
+    if (!rec) return;
+    setIsRestoring(true);
+    try {
+      const res = await applyErpSnapshotSafely(rec.snapshot, {
+        mode,
+        reason: 'pre_restore',
+        label: `Avto-zaxiradan tiklashdan oldin (${new Date(rec.capturedAt).toLocaleString()})`,
+      });
+      await loadSnapshotsList();
+      showToast(
+        lang === 'uz'
+          ? `Avto-zaxira nuqtasi ${mode === 'merge' ? 'birlashtirildi' : 'tiklandi'} (${res.counts.orders} zakaz).`
+          : `Снимок ${mode === 'merge' ? 'объединён' : 'восстановлен'} (${res.counts.orders} заказов).`
+      );
+    } finally {
+      setIsRestoring(false);
+    }
+  };
+
+  const handleDownloadSafetySnapshotJson = async (id: string) => {
+    const rec = await getSafetySnapshotById(id);
+    if (!rec) return;
+    const ts = rec.capturedAt.replace(/[:.]/g, '-').slice(0, 19);
+    downloadJsonFile(`shogirt_snapshot_${ts}.json`, JSON.stringify(rec.snapshot, null, 2));
   };
 
   // Open Preview Modal for a section
@@ -1241,8 +1386,202 @@ export default function SettingsView({
             </div>
           </div>
 
-          {/* Reset / Demo data */}
+          {/* JSON Backup Restore */}
           <div className="bg-[#111827] border border-slate-800 p-5 rounded-2xl shadow-xl space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="font-bold text-white uppercase tracking-wider flex items-center gap-2">
+                <Upload className="w-4 h-4 text-emerald-400" />
+                <span>{lang === 'uz' ? "JSON Fayldan Tiklash" : 'Восстановление из JSON'}</span>
+              </h4>
+              <span className="text-[11px] font-mono text-slate-400">Merge / Restore</span>
+            </div>
+
+            <p className="text-slate-400 text-xs leading-relaxed">
+              {lang === 'uz'
+                ? "Oldin yuklab olingan Shogirt ERP JSON zaxira faylini tanlang. Tiklashdan oldin joriy holatingizdan avtomatik nusxa olinadi."
+                : 'Выберите ранее скачанный JSON-файл резервной копии. Перед восстановлением текущее состояние автоматически сохранится.'}
+            </p>
+
+            <input
+              ref={restoreFileInputRef}
+              type="file"
+              accept=".json,application/json"
+              onChange={e => void handleSelectRestoreFile(e)}
+              className="hidden"
+            />
+
+            <button
+              type="button"
+              onClick={() => restoreFileInputRef.current?.click()}
+              disabled={isRestoring}
+              className="w-full py-2.5 px-4 bg-emerald-600/90 hover:bg-emerald-500 text-white rounded-xl font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+            >
+              <Upload className="w-4 h-4" />
+              <span>{lang === 'uz' ? 'JSON zaxira faylini tanlash' : 'Выбрать JSON-файл резерва'}</span>
+            </button>
+
+            {restoreError && (
+              <div className="p-3 rounded-xl bg-rose-950/50 border border-rose-500/40 text-rose-200 text-xs">
+                {restoreError}
+              </div>
+            )}
+
+            {pendingRestore && (
+              <div className="p-3.5 rounded-xl bg-slate-900 border border-emerald-500/40 space-y-3">
+                <div className="space-y-1">
+                  <div className="font-bold text-white truncate">{pendingRestore.fileName}</div>
+                  <div className="text-[11px] text-slate-400">
+                    {pendingRestore.parsed.formatLabel}
+                    {pendingRestore.parsed.exportedAt && (
+                      <> · {new Date(pendingRestore.parsed.exportedAt).toLocaleString()}</>
+                    )}
+                  </div>
+                  <div className="text-[11px] text-emerald-300 font-mono tabular-nums pt-0.5">
+                    {pendingRestore.parsed.counts.orders} {lang === 'uz' ? 'zakaz' : 'зак.'} ·{' '}
+                    {pendingRestore.parsed.counts.packingRows} {lang === 'uz' ? 'tara' : 'тар'} ·{' '}
+                    {pendingRestore.parsed.counts.waybills} {lang === 'uz' ? 'nakladnoy' : 'накл.'} ·{' '}
+                    {pendingRestore.parsed.counts.warehouseBoxes} {lang === 'uz' ? 'quti' : 'кор.'} ·{' '}
+                    {pendingRestore.parsed.counts.auditSklad + pendingRestore.parsed.counts.auditOptions} {lang === 'uz' ? 'audit' : 'аудит'}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleConfirmRestoreJson('merge')}
+                    disabled={isRestoring}
+                    className="flex-1 py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer whitespace-nowrap"
+                  >
+                    {lang === 'uz' ? 'Xavfsiz birlashtirish' : 'Объединить (безопасно)'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleConfirmRestoreJson('replace')}
+                    disabled={isRestoring}
+                    className="py-2 px-3 rounded-lg bg-slate-800 hover:bg-rose-900/70 border border-slate-700 text-rose-200 font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    {lang === 'uz' ? "To'liq tiklash" : 'Заменить полностью'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPendingRestore(null)}
+                    className="py-2 px-3 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer"
+                  >
+                    {lang === 'uz' ? 'Bekor' : 'Отмена'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Rolling IndexedDB Safety Snapshots */}
+          <div className="bg-[#111827] border border-slate-800 p-5 rounded-2xl shadow-xl space-y-4 md:col-span-2">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800">
+              <div className="flex items-center gap-2.5">
+                <Clock className="w-4 h-4 text-cyan-400" />
+                <div>
+                  <h4 className="font-bold text-white uppercase tracking-wider">
+                    {lang === 'uz'
+                      ? "Avtomatik Zaxira Nuqtalari (Safety Snapshots)"
+                      : 'Автоматические точки сохранения (Safety Snapshots)'}
+                  </h4>
+                  <p className="text-[11px] text-slate-400">
+                    {lang === 'uz'
+                      ? "Har bir sinxronizatsiya, Google Sheets import yoki tozalashdan oldin brauzer xotirasida avtomatik saqlanadi (oxirgi 10 ta)."
+                      : 'Автоматически сохраняются в памяти браузера перед синхронизацией, импортом или сбросом (до 10 последних точек).'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleCreateManualSnapshot()}
+                  disabled={isRestoring}
+                  className="px-3.5 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{lang === 'uz' ? 'Hozir nuqta saqlash' : 'Сохранить точку сейчас'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void loadSnapshotsList()}
+                  disabled={snapshotsLoading}
+                  className="p-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer"
+                  title={lang === 'uz' ? 'Yangilash' : 'Обновить'}
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${snapshotsLoading ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
+            </div>
+
+            {safetySnapshots.length === 0 ? (
+              <div className="p-4 rounded-xl bg-slate-900/70 border border-slate-800 text-slate-400 text-xs">
+                {lang === 'uz'
+                  ? "Hozircha saqlangan nuqtalar yo'q. «Hozir nuqta saqlash» tugmasini bosing yoki sinxronizatsiya / import bajarganingizda avtomatik yaratiladi."
+                  : 'Сохранённых точек пока нет. Нажмите «Сохранить точку сейчас» или они создадутся автоматически перед импортом и синхронизацией.'}
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-800 rounded-xl border border-slate-800 bg-slate-900/60 overflow-hidden">
+                {safetySnapshots.map(snap => (
+                  <div
+                    key={snap.id}
+                    className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-900 transition-colors"
+                  >
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="font-semibold text-white truncate">{snap.label}</div>
+                      <div className="text-[11px] text-slate-400 font-mono tabular-nums">
+                        {new Date(snap.capturedAt).toLocaleString()} · {snap.counts.orders}{' '}
+                        {lang === 'uz' ? 'zakaz' : 'зак.'} · {snap.counts.packingRows}{' '}
+                        {lang === 'uz' ? 'tara' : 'тар'} · {snap.counts.waybills}{' '}
+                        {lang === 'uz' ? 'nakladnoy' : 'накл.'} · {snap.counts.auditSklad}{' '}
+                        {lang === 'uz' ? 'audit' : 'аудит'}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void handleRestoreSafetySnapshot(snap.id, 'merge')}
+                        disabled={isRestoring}
+                        className="px-2.5 py-1.5 rounded-lg bg-emerald-600/90 hover:bg-emerald-500 text-white font-semibold cursor-pointer whitespace-nowrap"
+                      >
+                        {lang === 'uz' ? 'Birlashtirish' : 'Объединить'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleRestoreSafetySnapshot(snap.id, 'replace')}
+                        disabled={isRestoring}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-semibold cursor-pointer whitespace-nowrap"
+                      >
+                        {lang === 'uz' ? 'Tiklash' : 'Восстановить'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDownloadSafetySnapshotJson(snap.id)}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-cyan-300 font-mono cursor-pointer whitespace-nowrap"
+                      >
+                        JSON
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void deleteSafetySnapshot(snap.id).then(() => loadSnapshotsList());
+                        }}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-800 cursor-pointer"
+                        title={lang === 'uz' ? "O'chirish" : 'Удалить'}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Reset / Demo data */}
+          <div className="bg-[#111827] border border-slate-800 p-5 rounded-2xl shadow-xl space-y-4 md:col-span-2">
             <h4 className="font-bold text-rose-400 uppercase tracking-wider flex items-center gap-2">
               <RotateCcw className="w-4 h-4 text-rose-500" /> {setT.resetTitle}
             </h4>
@@ -1267,7 +1606,8 @@ export default function SettingsView({
                     onClick={() => {
                       onResetAllData?.();
                       setConfirmResetStep(false);
-                      showToast(lang === 'uz' ? "Barcha ma'lumotlar 0 dan tozalandi" : 'Все данные успешно очищены');
+                      void loadSnapshotsList();
+                      showToast(lang === 'uz' ? "Avto-zaxira saqlandi va ma'lumotlar 0 dan tozalandi" : 'Авто-бэкап сохранён, данные очищены с 0');
                     }}
                     className="flex-1 py-2.5 px-3 bg-rose-600 hover:bg-rose-500 text-white rounded-xl font-black cursor-pointer text-center"
                   >

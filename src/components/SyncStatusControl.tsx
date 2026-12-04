@@ -30,6 +30,11 @@ export default function SyncStatusControl({
 
   const [isOpen, setIsOpen] = useState(false);
   const [isPulling, setIsPulling] = useState(false);
+  const [pendingPullConfirm, setPendingPullConfirm] = useState<{
+    incomingSnapshot: Partial<import('../lib/offlineSyncQueue').ErpSyncSnapshot>;
+    riskSummary: import('../lib/dataProtection').SnapshotOverwriteRisk;
+    updatedAt?: string | null;
+  } | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   const {
@@ -46,6 +51,7 @@ export default function SyncStatusControl({
     lastError,
     triggerSync,
     pullFromSupabase,
+    applyPulledSnapshot,
     clearQueue,
   } = useBackgroundSync({
     onSynced(res) {
@@ -97,12 +103,20 @@ export default function SyncStatusControl({
     setIsPulling(true);
     try {
       const res = await pullFromSupabase();
+      if (res.success && res.needsConfirmation && res.incomingSnapshot && res.riskSummary) {
+        setPendingPullConfirm({
+          incomingSnapshot: res.incomingSnapshot,
+          riskSummary: res.riskSummary,
+          updatedAt: res.updatedAt,
+        });
+        return;
+      }
       if (res.success && res.hasData) {
         onSyncNotify?.(
-          t("Supabase'dan tiklandi", 'Восстановлено из Supabase'),
+          t("Supabase'dan xavfsiz tiklandi", 'Безопасно восстановлено из Supabase'),
           t(
-            "So'nggi saqlangan ma'lumotlar tizimga yuklandi.",
-            'Последние сохранённые данные загружены в систему.'
+            "Joriy ma'lumotlaringiz saqlangan holda bulutdagi yozuvlar birlashtirildi.",
+            'Данные из облака объединены без удаления текущих записей.'
           ),
           'success'
         );
@@ -122,6 +136,32 @@ export default function SyncStatusControl({
           'alert'
         );
       }
+    } finally {
+      setIsPulling(false);
+    }
+  };
+
+  const handleConfirmPullMode = async (mode: 'merge' | 'replace') => {
+    if (!pendingPullConfirm) return;
+    setIsPulling(true);
+    try {
+      await applyPulledSnapshot(pendingPullConfirm.incomingSnapshot, mode);
+      setPendingPullConfirm(null);
+      onSyncNotify?.(
+        mode === 'merge'
+          ? t('Xavfsiz birlashtirildi', 'Безопасно объединено')
+          : t("Zaxira bilan tiklandi", 'Восстановлено с бэкапом'),
+        mode === 'merge'
+          ? t(
+              "Oldingi zakazlaringiz saqlandi va bulutdagi ma'lumotlar qo'shildi.",
+              'Ваши прежние заказы сохранены, добавлены данные из облака.'
+            )
+          : t(
+              "Oldingi holatdan avto-zaxira olindi va tanlangan nusxa yuklandi.",
+              'Создан авто-бэкап прежнего состояния и загружен снимок.'
+            ),
+        'success'
+      );
     } finally {
       setIsPulling(false);
     }
@@ -356,6 +396,61 @@ export default function SyncStatusControl({
               <span>{t('Yuklash', 'Скачать')}</span>
             </button>
           </div>
+
+          {pendingPullConfirm && (
+            <div className="rounded-xl border border-amber-500/40 bg-amber-950/40 p-3 space-y-2.5 text-[11px]">
+              <div className="flex items-start gap-2 text-amber-200 font-semibold">
+                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <div>
+                  <div>
+                    {t(
+                      "Ma'lumotlar ustidan yozilishidan himoya",
+                      'Защита от перезаписи данных'
+                    )}
+                  </div>
+                  <div className="text-[10px] font-normal text-amber-100/80 mt-0.5 tabular-nums">
+                    {t('Sizda:', 'У вас:')} {pendingPullConfirm.riskSummary.localCounts.orders} {t('zakaz', 'зак.')} ·{' '}
+                    {t('Bulutda:', 'В облаке:')} {pendingPullConfirm.riskSummary.incomingCounts.orders} {t('zakaz', 'зак.')}
+                  </div>
+                  {pendingPullConfirm.riskSummary.isIncomingEmpty && (
+                    <div className="text-[10px] text-rose-300 mt-1">
+                      {t(
+                        "Bulutdagi nusxa bo'sh! Almashtirish tavsiya etilmaydi.",
+                        'Снимок в облаке пустой! Полная замена не рекомендуется.'
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handleConfirmPullMode('merge')}
+                  disabled={isPulling}
+                  className="w-full py-1.5 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer whitespace-nowrap"
+                >
+                  {t('Xavfsiz birlashtirish (Tavsiya)', 'Безопасно объединить (Реком.)')}
+                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleConfirmPullMode('replace')}
+                    disabled={isPulling}
+                    className="flex-1 py-1.5 px-2 rounded-lg bg-slate-800 hover:bg-rose-900/70 border border-slate-700 text-rose-200 font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    {t('Almashtirish', 'Заменить')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPendingPullConfirm(null)}
+                    className="py-1.5 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer"
+                  >
+                    {t('Bekor', 'Отмена')}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

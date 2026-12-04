@@ -1,10 +1,11 @@
 import { openDB, DBSchema, IDBPDatabase } from 'idb';
 
 export const OFFLINE_SYNC_DB_NAME = 'shogirt_offline_sync_db';
-export const OFFLINE_SYNC_DB_VERSION = 1;
+export const OFFLINE_SYNC_DB_VERSION = 2;
 export const BACKGROUND_SYNC_TAG = 'shogirt-supabase-sync';
 export const SYNC_CHANNEL_NAME = 'shogirt-bg-sync-channel';
 export const OFFLINE_SYNC_UPDATED_EVENT = 'shogirt-offline-sync-updated';
+export const ERP_DATA_RESTORED_EVENT = 'shogirt-erp-data-restored';
 
 export type SyncEntityType =
   | 'orders'
@@ -41,6 +42,12 @@ export interface SyncMetaRecord {
   details?: string;
 }
 
+export interface ErpWarehouseAuditSnapshot {
+  sklad: unknown[];
+  options: unknown[];
+  settings?: unknown;
+}
+
 export interface ErpSyncSnapshot {
   capturedAt: string;
   appVersion: string;
@@ -53,6 +60,44 @@ export interface ErpSyncSnapshot {
   warehouseBoxes: unknown[];
   users: unknown[];
   homeConfig: unknown;
+  modelImages?: Record<string, string>;
+  nakladnoySignatories?: unknown;
+  nakladnoyQrCounter?: string | null;
+  nakladnoyIssuedQrs?: string[];
+  nakladnoyLastWaybillNo?: string | null;
+  hangtagProducts?: unknown[];
+  hangtagFolders?: unknown[];
+  hangtagTemplates?: unknown[];
+  stageSheetBindings?: unknown;
+  linkedGoogleSheet?: unknown;
+  warehouseAudit?: ErpWarehouseAuditSnapshot | null;
+}
+
+export type SnapshotSafetyReason =
+  | 'pre_pull'
+  | 'pre_import'
+  | 'pre_reset'
+  | 'pre_sample'
+  | 'pre_restore'
+  | 'manual';
+
+export interface SafetySnapshotSummary {
+  id: string;
+  capturedAt: string;
+  reason: SnapshotSafetyReason;
+  label: string;
+  counts: {
+    orders: number;
+    packingRows: number;
+    waybills: number;
+    warehouseBoxes: number;
+    auditSklad: number;
+    auditOptions: number;
+  };
+}
+
+export interface SafetySnapshotRecord extends SafetySnapshotSummary {
+  snapshot: ErpSyncSnapshot;
 }
 
 export interface SupabaseSyncResponse {
@@ -60,6 +105,7 @@ export interface SupabaseSyncResponse {
   mode: SyncBackendMode;
   supabaseConfigured: boolean;
   supabaseTableMissing?: boolean;
+  preservedServerSnapshot?: boolean;
   syncedCount: number;
   syncedAt: string;
   message?: string;
@@ -75,6 +121,11 @@ interface ShogirtOfflineSyncSchema extends DBSchema {
   sync_meta: {
     key: string;
     value: SyncMetaRecord;
+  };
+  safety_snapshots: {
+    key: string;
+    value: SafetySnapshotRecord;
+    indexes: { 'by-capturedAt': string };
   };
 }
 
@@ -98,6 +149,10 @@ export async function getOfflineSyncDb(): Promise<IDBPDatabase<ShogirtOfflineSyn
           }
           if (!db.objectStoreNames.contains('sync_meta')) {
             db.createObjectStore('sync_meta', { keyPath: 'key' });
+          }
+          if (!db.objectStoreNames.contains('safety_snapshots')) {
+            const snapStore = db.createObjectStore('safety_snapshots', { keyPath: 'id' });
+            snapStore.createIndex('by-capturedAt', 'capturedAt');
           }
         },
       }
@@ -327,6 +382,15 @@ function safeReadLocalJson<T>(key: string, fallback: T): T {
 }
 
 export function buildFullErpSyncSnapshot(): ErpSyncSnapshot {
+  const rawQrCounter =
+    typeof localStorage !== 'undefined'
+      ? localStorage.getItem('tex_erp_nakladnoy_qr_seq_v2')
+      : null;
+  const rawLastWb =
+    typeof localStorage !== 'undefined'
+      ? localStorage.getItem('tex_erp_nakladnoy_last_wb_no_v2')
+      : null;
+
   return {
     capturedAt: new Date().toISOString(),
     appVersion: '1.2.0',
@@ -342,6 +406,16 @@ export function buildFullErpSyncSnapshot(): ErpSyncSnapshot {
     warehouseBoxes: safeReadLocalJson<unknown[]>('tex_erp_warehouse_boxes', []),
     users: safeReadLocalJson<unknown[]>('chust_erp_users', []),
     homeConfig: safeReadLocalJson<unknown>('tex_erp_home_config_v1', null),
+    modelImages: safeReadLocalJson<Record<string, string>>('tex_erp_model_images', {}),
+    nakladnoySignatories: safeReadLocalJson<unknown>('tex_erp_nakladnoy_signatories_v2', null),
+    nakladnoyQrCounter: rawQrCounter,
+    nakladnoyIssuedQrs: safeReadLocalJson<string[]>('tex_erp_nakladnoy_issued_qrs_v2', []),
+    nakladnoyLastWaybillNo: rawLastWb,
+    hangtagProducts: safeReadLocalJson<unknown[]>('tex_erp_hangtag_products', []),
+    hangtagFolders: safeReadLocalJson<unknown[]>('tex_erp_hangtag_folders', []),
+    hangtagTemplates: safeReadLocalJson<unknown[]>('tex_erp_hangtag_templates', []),
+    stageSheetBindings: safeReadLocalJson<unknown>('tex_erp_stage_sheet_bindings', null),
+    linkedGoogleSheet: safeReadLocalJson<unknown>('tex_erp_linked_google_sheet', null),
   };
 }
 
@@ -360,10 +434,10 @@ export function applyErpSyncSnapshotToLocal(snapshot: Partial<ErpSyncSnapshot>):
         JSON.stringify(snapshot.sizeMatrices)
       );
     }
-    if (Array.isArray(snapshot.months)) {
+    if (Array.isArray(snapshot.months) && snapshot.months.length > 0) {
       localStorage.setItem('tex_erp_factory_months', JSON.stringify(snapshot.months));
     }
-    if (Array.isArray(snapshot.brands)) {
+    if (Array.isArray(snapshot.brands) && snapshot.brands.length > 0) {
       localStorage.setItem('tex_erp_factory_brands', JSON.stringify(snapshot.brands));
     }
     if (Array.isArray(snapshot.packingRows)) {
@@ -393,9 +467,67 @@ export function applyErpSyncSnapshotToLocal(snapshot: Partial<ErpSyncSnapshot>):
         JSON.stringify(snapshot.homeConfig)
       );
     }
+    if (snapshot.modelImages && typeof snapshot.modelImages === 'object') {
+      localStorage.setItem(
+        'tex_erp_model_images',
+        JSON.stringify(snapshot.modelImages)
+      );
+    }
+    if (snapshot.nakladnoySignatories && typeof snapshot.nakladnoySignatories === 'object') {
+      localStorage.setItem(
+        'tex_erp_nakladnoy_signatories_v2',
+        JSON.stringify(snapshot.nakladnoySignatories)
+      );
+    }
+    if (typeof snapshot.nakladnoyQrCounter === 'string' && snapshot.nakladnoyQrCounter.trim()) {
+      localStorage.setItem('tex_erp_nakladnoy_qr_seq_v2', snapshot.nakladnoyQrCounter.trim());
+    }
+    if (Array.isArray(snapshot.nakladnoyIssuedQrs)) {
+      localStorage.setItem(
+        'tex_erp_nakladnoy_issued_qrs_v2',
+        JSON.stringify(snapshot.nakladnoyIssuedQrs)
+      );
+    }
+    if (typeof snapshot.nakladnoyLastWaybillNo === 'string' && snapshot.nakladnoyLastWaybillNo.trim()) {
+      localStorage.setItem(
+        'tex_erp_nakladnoy_last_wb_no_v2',
+        snapshot.nakladnoyLastWaybillNo.trim()
+      );
+    }
+    if (Array.isArray(snapshot.hangtagProducts)) {
+      localStorage.setItem(
+        'tex_erp_hangtag_products',
+        JSON.stringify(snapshot.hangtagProducts)
+      );
+    }
+    if (Array.isArray(snapshot.hangtagFolders) && snapshot.hangtagFolders.length > 0) {
+      localStorage.setItem(
+        'tex_erp_hangtag_folders',
+        JSON.stringify(snapshot.hangtagFolders)
+      );
+    }
+    if (Array.isArray(snapshot.hangtagTemplates)) {
+      localStorage.setItem(
+        'tex_erp_hangtag_templates',
+        JSON.stringify(snapshot.hangtagTemplates)
+      );
+    }
+    if (snapshot.stageSheetBindings !== undefined && snapshot.stageSheetBindings !== null) {
+      localStorage.setItem(
+        'tex_erp_stage_sheet_bindings',
+        JSON.stringify(snapshot.stageSheetBindings)
+      );
+    }
+    if (snapshot.linkedGoogleSheet !== undefined && snapshot.linkedGoogleSheet !== null) {
+      localStorage.setItem(
+        'tex_erp_linked_google_sheet',
+        JSON.stringify(snapshot.linkedGoogleSheet)
+      );
+    }
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('tex-erp-orders-updated'));
       window.dispatchEvent(new CustomEvent('tex-erp-home-config-updated'));
+      window.dispatchEvent(new CustomEvent(ERP_DATA_RESTORED_EVENT));
     }
   } catch (err) {
     console.warn('Failed to apply pulled snapshot to localStorage:', err);

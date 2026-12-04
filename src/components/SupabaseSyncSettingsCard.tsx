@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   Cloud,
   CloudOff,
@@ -12,6 +13,8 @@ import {
 } from 'lucide-react';
 import { Language } from '../locales';
 import { useBackgroundSync } from '../hooks/useBackgroundSync';
+import { ErpSyncSnapshot } from '../lib/offlineSyncQueue';
+import { SnapshotOverwriteRisk } from '../lib/dataProtection';
 
 interface SupabaseSyncSettingsCardProps {
   lang: Language;
@@ -47,6 +50,11 @@ export default function SupabaseSyncSettingsCard({
   const [showSql, setShowSql] = useState(false);
   const [copiedSql, setCopiedSql] = useState(false);
   const [pulling, setPulling] = useState(false);
+  const [pendingPullConfirm, setPendingPullConfirm] = useState<{
+    incomingSnapshot: Partial<ErpSyncSnapshot>;
+    riskSummary: SnapshotOverwriteRisk;
+    updatedAt?: string | null;
+  } | null>(null);
 
   const {
     isOnline,
@@ -62,6 +70,7 @@ export default function SupabaseSyncSettingsCard({
     lastError,
     triggerSync,
     pullFromSupabase,
+    applyPulledSnapshot,
     clearQueue,
   } = useBackgroundSync({
     onSynced(res) {
@@ -89,11 +98,19 @@ export default function SupabaseSyncSettingsCard({
     setPulling(true);
     try {
       const res = await pullFromSupabase();
+      if (res.success && res.needsConfirmation && res.incomingSnapshot && res.riskSummary) {
+        setPendingPullConfirm({
+          incomingSnapshot: res.incomingSnapshot,
+          riskSummary: res.riskSummary,
+          updatedAt: res.updatedAt,
+        });
+        return;
+      }
       if (res.success && res.hasData) {
         onShowToast?.(
           t(
-            "Ma'lumotlar server / Supabase'dan muvaffaqiyatli yuklandi!",
-            'Данные успешно восстановлены с сервера / Supabase!'
+            "Ma'lumotlar xavfsiz birlashtirilib yuklandi!",
+            'Данные безопасно объединены и загружены!'
           )
         );
       } else if (res.success) {
@@ -106,6 +123,28 @@ export default function SupabaseSyncSettingsCard({
       } else {
         onShowToast?.(res.error || 'Error');
       }
+    } finally {
+      setPulling(false);
+    }
+  };
+
+  const handleConfirmPullMode = async (mode: 'merge' | 'replace') => {
+    if (!pendingPullConfirm) return;
+    setPulling(true);
+    try {
+      await applyPulledSnapshot(pendingPullConfirm.incomingSnapshot, mode);
+      setPendingPullConfirm(null);
+      onShowToast?.(
+        mode === 'merge'
+          ? t(
+              "Oldingi ma'lumotlaringiz saqlangan holda bulutdagi yozuvlar qo'shildi!",
+              'Ваши прежние данные сохранены, записи из облака добавлены!'
+            )
+          : t(
+              'Joriy holat avto-zaxiraga olindi va bulut nusxasi tiklandi!',
+              'Текущее состояние сохранено в авто-бэкап, снимок из облака восстановлен!'
+            )
+      );
     } finally {
       setPulling(false);
     }
@@ -285,6 +324,72 @@ export default function SupabaseSyncSettingsCard({
           <span>{t('Supabase SQL Jadval', 'SQL Таблицы Supabase')}</span>
         </button>
       </div>
+
+      {pendingPullConfirm && (
+        <div className="rounded-xl bg-amber-950/35 border border-amber-500/40 p-4 space-y-3">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <div className="font-bold text-amber-200 text-xs">
+                {t(
+                  "Diqqat! Ma'lumotlar ustidan yozilishining oldini olish",
+                  'Внимание! Защита от перезаписи ваших данных'
+                )}
+              </div>
+              <div className="text-[11px] text-slate-300 tabular-nums">
+                {t('Joriy brauzerda:', 'В текущем браузере:')}{' '}
+                <strong>{pendingPullConfirm.riskSummary.localCounts.orders}</strong> {t('zakaz', 'заказов')} ·{' '}
+                <strong>{pendingPullConfirm.riskSummary.localCounts.packingRows}</strong> {t('tara', 'тар')} ·{' '}
+                {t('Bulutda:', 'В облаке:')}{' '}
+                <strong>{pendingPullConfirm.riskSummary.incomingCounts.orders}</strong> {t('zakaz', 'заказов')} ·{' '}
+                <strong>{pendingPullConfirm.riskSummary.incomingCounts.packingRows}</strong> {t('tara', 'тар')}
+              </div>
+              {pendingPullConfirm.riskSummary.isIncomingEmpty && (
+                <div className="text-[11px] text-rose-300 font-semibold">
+                  {t(
+                    "Bulutdagi nusxa bo'sh. To'liq almashtirsangiz joriy ma'lumotlar avto-zaxiraga olinadi, lekin birlashtirish xavfsizroq.",
+                    'Снимок в облаке пуст. При замене будет создан авто-бэкап, но безопаснее использовать объединение.'
+                  )}
+                </div>
+              )}
+              {pendingPullConfirm.riskSummary.containsSampleOrderCodes && (
+                <div className="text-[11px] text-amber-300 font-semibold">
+                  {t(
+                    "Bulut nusxasida test/namuna zakazlar (MOS-2610.01 / TM-2609.55) aniqlandi — xavfsiz birlashtirish joriy zakazlaringizni saqlab qoladi.",
+                    'В облачном снимке обнаружены тестовые заказы — безопасное объединение сохранит ваши реальные данные.'
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleConfirmPullMode('merge')}
+              disabled={pulling}
+              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer whitespace-nowrap"
+            >
+              {t('Xavfsiz birlashtirish (Tavsiya)', 'Безопасно объединить (Рекомендуется)')}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleConfirmPullMode('replace')}
+              disabled={pulling}
+              className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-rose-900/70 border border-slate-700 text-rose-200 font-semibold cursor-pointer whitespace-nowrap"
+            >
+              {t('Avto-zaxira olib almashtirish', 'Заменить (с авто-бэкапом)')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setPendingPullConfirm(null)}
+              className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer"
+            >
+              {t('Bekor qilish', 'Отмена')}
+            </button>
+          </div>
+        </div>
+      )}
 
       {showSql && (
         <div className="rounded-xl bg-slate-950 border border-slate-800 p-3.5 space-y-2">

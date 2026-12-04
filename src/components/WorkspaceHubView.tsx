@@ -62,8 +62,12 @@ import {
 } from '../services/googleDocsService';
 import {
   PRIMARY_WORKSPACE_EMAIL,
+  WORKSPACE_AUTHORIZED_DOMAINS_URL,
   WORKSPACE_OAUTH_CONSENT_URL,
+  WorkspaceAuthErrorInfo,
+  WorkspaceScopeMode,
   formatWorkspaceAuthError,
+  getLastWorkspaceScopeMode,
   getPreferredWorkspaceEmail,
   initWorkspaceAuth,
   googleWorkspaceSignIn,
@@ -83,6 +87,11 @@ import {
   listChatMessages,
   sendChatMessage,
   deleteChatMessage,
+  listErpChatSpaces,
+  createErpChatSpace,
+  listErpChatMessages,
+  sendErpChatMessage,
+  deleteErpChatMessage,
   listTaskLists,
   createTaskList,
   listTasks,
@@ -124,6 +133,7 @@ interface PendingConfirmation {
   previewText?: string;
   confirmLabel: string;
   variant: 'primary' | 'danger';
+  requiresGoogleToken?: boolean;
   execute: (token: string) => Promise<void>;
 }
 
@@ -191,11 +201,9 @@ export default function WorkspaceHubView({
   const [targetGoogleEmail, setTargetGoogleEmail] = useState<string>(() =>
     getPreferredWorkspaceEmail()
   );
-  const [authError, setAuthError] = useState<{
-    message: string;
-    needsTestUserHint: boolean;
-    isPopupClosed?: boolean;
-  } | null>(null);
+  const [authError, setAuthError] = useState<WorkspaceAuthErrorInfo | null>(null);
+  const [copiedDomain, setCopiedDomain] = useState<boolean>(false);
+  const [chatTransport, setChatTransport] = useState<'google' | 'erp_local'>('google');
 
   // Active sub-tab
   const [activeService, setActiveService] = useState<WorkspaceServiceTab>(
@@ -627,17 +635,26 @@ export default function WorkspaceHubView({
     });
   };
 
-  const handleSignIn = async (overrideEmail?: string) => {
+  const handleSignIn = async (
+    overrideEmail?: string,
+    scopeMode: WorkspaceScopeMode = 'all'
+  ) => {
     const emailHint = (overrideEmail ?? targetGoogleEmail).trim() || PRIMARY_WORKSPACE_EMAIL;
     setTargetGoogleEmail(emailHint);
     setPreferredWorkspaceEmail(emailHint);
     setIsLoggingIn(true);
     setAuthError(null);
+    setCopiedDomain(false);
     try {
-      const result = await googleWorkspaceSignIn(emailHint);
+      const result = await googleWorkspaceSignIn(emailHint, { scopeMode });
       setGoogleUser(result.user);
       setAccessToken(result.accessToken);
       setNeedsAuth(false);
+      if (scopeMode === 'core' || getLastWorkspaceScopeMode() === 'core') {
+        setChatTransport('erp_local');
+      } else {
+        setChatTransport('google');
+      }
     } catch (err: any) {
       console.error('Google Workspace sign-in error:', err);
       setAuthError(
@@ -648,11 +665,22 @@ export default function WorkspaceHubView({
     }
   };
 
+  const handleCopyUnauthorizedDomain = async (domainText: string) => {
+    try {
+      await navigator.clipboard.writeText(domainText);
+      setCopiedDomain(true);
+      setTimeout(() => setCopiedDomain(false), 2500);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
   const handleSignOut = async () => {
     await workspaceSignOut();
     setGoogleUser(null);
     setAccessToken(null);
     setNeedsAuth(true);
+    setChatTransport('google');
     setChatSpaces([]);
     setSelectedSpace(null);
     setChatMessages([]);
@@ -667,57 +695,115 @@ export default function WorkspaceHubView({
   // DATA LOADERS
   // =====================
 
-  const loadChatSpacesData = useCallback(async () => {
-    const token = await requireToken();
-    if (!token) return;
-    setChatLoading(true);
-    setChatError(null);
-    try {
-      const spaces = await listChatSpaces(token);
-      setChatSpaces(spaces);
-      if (spaces.length > 0 && !selectedSpace) {
-        setSelectedSpace(spaces[0]);
-      }
-    } catch (err: any) {
-      if (err instanceof WorkspaceApiError && err.isUnauthorized) {
-        setAccessToken(null);
-        setNeedsAuth(true);
-        return;
-      }
-      setChatError({
-        message: err?.message || 'Google Chat API error',
-        isChatAppNotFound: err instanceof WorkspaceApiError ? err.isChatAppNotFound : false,
-        isPermissionDenied: err instanceof WorkspaceApiError ? err.isPermissionDenied : false,
-      });
-    } finally {
-      setChatLoading(false);
-    }
-  }, [requireToken, selectedSpace]);
-
-  const loadMessagesForSpace = useCallback(
-    async (spaceName: string) => {
-      const token = await requireToken();
-      if (!token) return;
-      setChatMessagesLoading(true);
+  const loadChatSpacesData = useCallback(
+    async (transportOverride?: 'google' | 'erp_local') => {
+      const mode = transportOverride || chatTransport;
+      setChatLoading(true);
+      setChatError(null);
       try {
-        const msgs = await listChatMessages(token, spaceName);
-        setChatMessages(msgs);
+        if (mode === 'erp_local') {
+          const spaces = await listErpChatSpaces();
+          setChatSpaces(spaces);
+          setSelectedSpace((prev) => {
+            if (prev && spaces.some((s) => s.name === prev.name)) {
+              return spaces.find((s) => s.name === prev.name) || prev;
+            }
+            return spaces[0] || null;
+          });
+          return;
+        }
+
+        const token = await requireToken();
+        if (!token) return;
+        const spaces = await listChatSpaces(token);
+        setChatSpaces(spaces);
+        setSelectedSpace((prev) => {
+          if (prev && spaces.some((s) => s.name === prev.name)) {
+            return spaces.find((s) => s.name === prev.name) || prev;
+          }
+          return spaces[0] || null;
+        });
       } catch (err: any) {
-        if (err instanceof WorkspaceApiError && err.isUnauthorized) {
+        if (mode === 'google' && err instanceof WorkspaceApiError && err.isUnauthorized) {
           setAccessToken(null);
           setNeedsAuth(true);
           return;
         }
+        const isNotFound = err instanceof WorkspaceApiError ? err.isChatAppNotFound : false;
+        const isDenied = err instanceof WorkspaceApiError ? err.isPermissionDenied : false;
+
+        if (mode === 'google' && (isDenied || isNotFound)) {
+          setChatTransport('erp_local');
+          setChatError({
+            message: err?.message || 'Google Chat API unavailable for personal account',
+            isChatAppNotFound: isNotFound,
+            isPermissionDenied: isDenied,
+          });
+          try {
+            const erpSpaces = await listErpChatSpaces();
+            setChatSpaces(erpSpaces);
+            setSelectedSpace((prev) => {
+              if (prev && erpSpaces.some((s) => s.name === prev.name)) {
+                return erpSpaces.find((s) => s.name === prev.name) || prev;
+              }
+              return erpSpaces[0] || null;
+            });
+          } catch {
+            // keep chatError visible
+          }
+          return;
+        }
+
+        setChatError({
+          message: err?.message || 'Google Chat API error',
+          isChatAppNotFound: isNotFound,
+          isPermissionDenied: isDenied,
+        });
+      } finally {
+        setChatLoading(false);
+      }
+    },
+    [chatTransport, requireToken]
+  );
+
+  const loadMessagesForSpace = useCallback(
+    async (spaceName: string, transportOverride?: 'google' | 'erp_local') => {
+      const mode = transportOverride || chatTransport;
+      setChatMessagesLoading(true);
+      try {
+        if (mode === 'erp_local') {
+          const msgs = await listErpChatMessages(spaceName);
+          setChatMessages(msgs);
+          return;
+        }
+
+        const token = await requireToken();
+        if (!token) return;
+        const msgs = await listChatMessages(token, spaceName);
+        setChatMessages(msgs);
+      } catch (err: any) {
+        if (mode === 'google' && err instanceof WorkspaceApiError && err.isUnauthorized) {
+          setAccessToken(null);
+          setNeedsAuth(true);
+          return;
+        }
+        const isNotFound = err instanceof WorkspaceApiError ? err.isChatAppNotFound : false;
+        const isDenied = err instanceof WorkspaceApiError ? err.isPermissionDenied : false;
+        if (mode === 'google' && (isDenied || isNotFound)) {
+          setChatTransport('erp_local');
+          void loadChatSpacesData('erp_local');
+          return;
+        }
         setChatError({
           message: err?.message || 'Failed to load messages',
-          isChatAppNotFound: err instanceof WorkspaceApiError ? err.isChatAppNotFound : false,
-          isPermissionDenied: err instanceof WorkspaceApiError ? err.isPermissionDenied : false,
+          isChatAppNotFound: isNotFound,
+          isPermissionDenied: isDenied,
         });
       } finally {
         setChatMessagesLoading(false);
       }
     },
-    [requireToken]
+    [chatTransport, requireToken, loadChatSpacesData]
   );
 
   const loadTaskListsData = useCallback(async () => {
@@ -823,6 +909,10 @@ export default function WorkspaceHubView({
 
   // Load active service data whenever accessToken or activeService changes
   useEffect(() => {
+    if (activeService === 'chat' && chatTransport === 'erp_local') {
+      void loadChatSpacesData('erp_local');
+      return;
+    }
     if (!accessToken || needsAuth) return;
     if (activeService === 'chat') {
       void loadChatSpacesData();
@@ -831,19 +921,22 @@ export default function WorkspaceHubView({
     } else if (activeService === 'docs') {
       void loadDocsData(docsSearch);
     }
-  }, [accessToken, needsAuth, activeService]);
+  }, [accessToken, needsAuth, activeService, chatTransport]);
 
   useEffect(() => {
-    if (accessToken && !needsAuth && activeService === 'chat' && selectedSpace) {
+    if (activeService !== 'chat' || !selectedSpace) return;
+    if (chatTransport === 'erp_local' || (accessToken && !needsAuth)) {
       void loadMessagesForSpace(selectedSpace.name);
     }
-  }, [accessToken, needsAuth, activeService, selectedSpace, loadMessagesForSpace]);
+  }, [accessToken, needsAuth, activeService, selectedSpace, chatTransport, loadMessagesForSpace]);
 
   // Execute confirmed mutation
   const handleConfirmExecute = async () => {
     if (!pendingConfirm) return;
-    const token = await requireToken();
-    if (!token) {
+    const needsToken = pendingConfirm.requiresGoogleToken !== false;
+    let token = accessToken || (await getWorkspaceAccessToken()) || '';
+    if (needsToken && !token) {
+      setNeedsAuth(true);
       setPendingConfirm(null);
       return;
     }
@@ -852,7 +945,7 @@ export default function WorkspaceHubView({
       await pendingConfirm.execute(token);
       setPendingConfirm(null);
     } catch (err: any) {
-      if (err instanceof WorkspaceApiError && err.isUnauthorized) {
+      if (needsToken && err instanceof WorkspaceApiError && err.isUnauthorized) {
         setAccessToken(null);
         setNeedsAuth(true);
         setPendingConfirm(null);
@@ -873,22 +966,44 @@ export default function WorkspaceHubView({
     if (!selectedSpace || !newMessageText.trim()) return;
     const text = newMessageText.trim();
     const spaceLabel = selectedSpace.displayName || selectedSpace.name;
+    const isErpLocal = chatTransport === 'erp_local';
 
     setPendingConfirm({
-      title: isUz ? 'Google Chat xabarini yuborish' : 'Отправить сообщение в Google Chat',
-      description: isUz
-        ? `"${spaceLabel}" xonasiga Google hisobingiz nomidan xabar yuborilsinmi?`
-        : `Отправить сообщение в пространство "${spaceLabel}" от вашего имени?`,
+      title: isErpLocal
+        ? isUz
+          ? 'ERP Team Chat xabarini yuborish'
+          : 'Отправить сообщение в чат ERP'
+        : isUz
+          ? 'Google Chat xabarini yuborish'
+          : 'Отправить сообщение в Google Chat',
+      description: isErpLocal
+        ? isUz
+          ? `"${spaceLabel}" xonasiga xabar yuborilsinmi?`
+          : `Отправить сообщение в комнату "${spaceLabel}"?`
+        : isUz
+          ? `"${spaceLabel}" xonasiga Google hisobingiz nomidan xabar yuborilsinmi?`
+          : `Отправить сообщение в пространство "${spaceLabel}" от вашего имени?`,
       previewText: text,
       confirmLabel: isUz ? 'Yuborishni tasdiqlash' : 'Подтвердить отправку',
       variant: 'primary',
+      requiresGoogleToken: !isErpLocal,
       execute: async (token) => {
-        await sendChatMessage(token, selectedSpace.name, text);
+        if (isErpLocal) {
+          await sendErpChatMessage(selectedSpace.name, text);
+        } else {
+          await sendChatMessage(token, selectedSpace.name, text);
+        }
         setNewMessageText('');
         await loadMessagesForSpace(selectedSpace.name);
         showNotice(
           'success',
-          isUz ? 'Xabar Google Chatga yuborildi' : 'Сообщение отправлено в Google Chat'
+          isErpLocal
+            ? isUz
+              ? 'Xabar ERP Team Chatga yuborildi'
+              : 'Сообщение отправлено в чат ERP'
+            : isUz
+              ? 'Xabar Google Chatga yuborildi'
+              : 'Сообщение отправлено в Google Chat'
         );
       },
     });
@@ -898,16 +1013,30 @@ export default function WorkspaceHubView({
     e.preventDefault();
     if (!newSpaceName.trim()) return;
     const name = newSpaceName.trim();
+    const isErpLocal = chatTransport === 'erp_local';
 
     setPendingConfirm({
-      title: isUz ? 'Yangi Google Chat xonasi yaratish' : 'Создать пространство Google Chat',
-      description: isUz
-        ? `"${name}" nomli yangi Google Chat xonasi (Space) yaratilsinmi?`
-        : `Создать новое пространство Google Chat с названием "${name}"?`,
+      title: isErpLocal
+        ? isUz
+          ? 'Yangi ERP Team Chat xonasi yaratish'
+          : 'Создать комнату чата ERP'
+        : isUz
+          ? 'Yangi Google Chat xonasi yaratish'
+          : 'Создать пространство Google Chat',
+      description: isErpLocal
+        ? isUz
+          ? `"${name}" nomli yangi ERP chat xonasi yaratilsinmi?`
+          : `Создать новую комнату чата ERP с названием "${name}"?`
+        : isUz
+          ? `"${name}" nomli yangi Google Chat xonasi (Space) yaratilsinmi?`
+          : `Создать новое пространство Google Chat с названием "${name}"?`,
       confirmLabel: isUz ? 'Yaratishni tasdiqlash' : 'Подтвердить создание',
       variant: 'primary',
+      requiresGoogleToken: !isErpLocal,
       execute: async (token) => {
-        const created = await createChatSpace(token, name);
+        const created = isErpLocal
+          ? await createErpChatSpace(name)
+          : await createChatSpace(token, name);
         setNewSpaceName('');
         setShowNewSpaceForm(false);
         await loadChatSpacesData();
@@ -922,16 +1051,32 @@ export default function WorkspaceHubView({
 
   const requestDeleteChatMessage = (msg: ChatMessage) => {
     const preview = msg.text || msg.formattedText || msg.name;
+    const isErpLocal = chatTransport === 'erp_local';
     setPendingConfirm({
-      title: isUz ? 'Google Chat xabarini o‘chirish' : 'Удалить сообщение Google Chat',
-      description: isUz
-        ? 'Ushbu xabar Google Chat xonasidan butunlay o‘chirilsinmi?'
-        : 'Вы уверены, что хотите удалить это сообщение из Google Chat?',
+      title: isErpLocal
+        ? isUz
+          ? 'ERP Team Chat xabarini o‘chirish'
+          : 'Удалить сообщение из чата ERP'
+        : isUz
+          ? 'Google Chat xabarini o‘chirish'
+          : 'Удалить сообщение Google Chat',
+      description: isErpLocal
+        ? isUz
+          ? 'Ushbu xabar ERP chat xonasidan o‘chirilsinmi?'
+          : 'Вы уверены, что хотите удалить это сообщение из чата ERP?'
+        : isUz
+          ? 'Ushbu xabar Google Chat xonasidan butunlay o‘chirilsinmi?'
+          : 'Вы уверены, что хотите удалить это сообщение из Google Chat?',
       previewText: preview,
       confirmLabel: isUz ? 'O‘chirishni tasdiqlash' : 'Подтвердить удаление',
       variant: 'danger',
+      requiresGoogleToken: !isErpLocal,
       execute: async (token) => {
-        await deleteChatMessage(token, msg.name);
+        if (isErpLocal) {
+          await deleteErpChatMessage(msg.name);
+        } else {
+          await deleteChatMessage(token, msg.name);
+        }
         if (selectedSpace) {
           await loadMessagesForSpace(selectedSpace.name);
         }
@@ -1644,8 +1789,39 @@ export default function WorkspaceHubView({
 
           {authError && (
             <div className="mt-4 w-full max-w-md bg-rose-950/70 border border-rose-500/40 text-rose-200 rounded-xl px-4 py-3 text-xs text-left space-y-2.5">
-              <p>{authError.message}</p>
+              <p className="leading-relaxed">{authError.message}</p>
+              {authError.isUnauthorizedDomain && authError.unauthorizedHost && (
+                <div className="bg-slate-950/80 border border-rose-500/30 rounded-lg p-2 flex items-center justify-between gap-2">
+                  <code className="text-[11px] font-mono text-amber-300 truncate">
+                    {authError.unauthorizedHost}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyUnauthorizedDomain(authError.unauthorizedHost!)}
+                    className="px-2 py-1 rounded bg-cyan-600/30 hover:bg-cyan-600/50 text-cyan-200 text-[10px] font-bold cursor-pointer shrink-0"
+                  >
+                    {copiedDomain
+                      ? isUz
+                        ? 'Nusxalandi'
+                        : 'Скопировано'
+                      : isUz
+                        ? 'Domenni nusxalash'
+                        : 'Копировать домен'}
+                  </button>
+                </div>
+              )}
               <div className="flex flex-wrap items-center gap-3 pt-0.5">
+                {authError.isUnauthorizedDomain && (
+                  <a
+                    href={WORKSPACE_AUTHORIZED_DOMAINS_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-emerald-300 underline font-bold"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Firebase → Authorized Domains</span>
+                  </a>
+                )}
                 {authError.needsTestUserHint && (
                   <a
                     href={WORKSPACE_OAUTH_CONSENT_URL}
@@ -1654,25 +1830,31 @@ export default function WorkspaceHubView({
                     className="inline-flex items-center gap-1.5 text-cyan-300 underline font-bold"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
-                    <span>
-                      {isUz
-                        ? 'Cloud Console → Test Users'
-                        : 'Cloud Console → Test Users'}
-                    </span>
+                    <span>Cloud Console → Test Users</span>
                   </a>
                 )}
-                {authError.isPopupClosed && typeof window !== 'undefined' && (
+                {authError.isIpLoopback && typeof window !== 'undefined' && (
                   <a
-                    href={window.location.hostname === '127.0.0.1' ? window.location.href.replace('127.0.0.1', 'localhost') : window.location.href}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                    href={window.location.href.replace('127.0.0.1', 'localhost')}
                     className="inline-flex items-center gap-1.5 text-amber-300 underline font-bold"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
-                    <span>
-                      {isUz ? 'Yangi oynada ochish' : 'Открыть в новой вкладке'}
-                    </span>
+                    <span>{isUz ? 'localhost da ochish' : 'Открыть на localhost'}</span>
                   </a>
+                )}
+                {authError.suggestCoreScopes && (
+                  <button
+                    type="button"
+                    onClick={() => void handleSignIn(undefined, 'core')}
+                    disabled={isLoggingIn}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-600/30 hover:bg-emerald-600/45 border border-emerald-400/40 text-emerald-200 font-bold text-[11px] cursor-pointer disabled:opacity-50"
+                  >
+                    <span>
+                      {isUz
+                        ? 'Sheets / Drive / Docs / Tasks bilan kirish'
+                        : 'Войти (Sheets / Drive / Docs / Tasks)'}
+                    </span>
+                  </button>
                 )}
               </div>
             </div>
@@ -1680,7 +1862,7 @@ export default function WorkspaceHubView({
 
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
             <GoogleSignInMaterialButton
-              onClick={() => void handleSignIn()}
+              onClick={() => void handleSignIn(undefined, 'all')}
               disabled={isLoggingIn}
               label={
                 isLoggingIn
@@ -2513,32 +2695,74 @@ export default function WorkspaceHubView({
           {/* ===================== */}
           {activeService === 'chat' && (
             <div className="space-y-4">
-              {/* Google Chat prerequisites & Cloud Console link banner */}
+              {/* Google Chat prerequisites / ERP Local fallback banner */}
               <div className="bg-amber-950/40 border border-amber-500/30 rounded-2xl p-3.5 text-xs text-amber-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-1">
-                  <div className="font-bold text-amber-300">
-                    {isUz
-                      ? 'Google Chat API talablari (Business/Enterprise hisob va Chat App sozlamasi)'
-                      : 'Требования Google Chat API (аккаунт Workspace и настройка Chat App)'}
+                  <div className="font-bold text-amber-300 flex flex-wrap items-center gap-2">
+                    <span>
+                      {chatTransport === 'erp_local'
+                        ? isUz
+                          ? 'ERP Ichki Team Chat rejimi faol'
+                          : 'Активен внутренний командный чат ERP'
+                        : isUz
+                          ? 'Google Chat API talablari (Business/Enterprise hisob va Chat App sozlamasi)'
+                          : 'Требования Google Chat API (аккаунт Workspace и настройка Chat App)'}
+                    </span>
+                    {chatTransport === 'erp_local' && (
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 text-[10px] font-mono">
+                        {isUz ? 'Barqaror' : 'Работает'}
+                      </span>
+                    )}
                   </div>
                   <p className="text-[11px] text-amber-200/80">
-                    {isUz
-                      ? 'Google Chat API faqat Google Workspace (Business/Enterprise) hisoblarida ishlaydi (@gmail.com qo‘llab-quvvatlanmaydi) va Google Cloud Console da Chat App nomi/avatari sozlanishi shart.'
-                      : 'Google Chat API работает только с корпоративными аккаунтами Google Workspace (обычный @gmail.com не поддерживается) и требует настройки Chat App в Google Cloud Console.'}
+                    {chatTransport === 'erp_local'
+                      ? isUz
+                        ? 'Shaxsiy @gmail.com hisoblari Google Chat API ni qo‘llab-quvvatlamagani uchun chat ERP serverida ishlamoqda (Google Sheets, Drive, Docs va Tasks esa Google orqali ishlayveradi).'
+                        : 'Обычные аккаунты @gmail.com не поддерживают внешний Google Chat API, поэтому чат работает на сервере ERP (при этом Sheets, Drive, Docs и Tasks работают через Google).'
+                      : isUz
+                        ? 'Google Chat API faqat Google Workspace (Business/Enterprise) hisoblarida ishlaydi (@gmail.com uchun ERP ichki Team Chat avtomatik zaxira sifatida ishga tushadi).'
+                        : 'Google Chat API работает только с корпоративными аккаунтами Google Workspace (для @gmail.com автоматически включается внутренний чат ERP).'}
                   </p>
                 </div>
-                <a
-                  href={CHAT_CONSOLE_CONFIG_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 font-bold whitespace-nowrap shrink-0"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Cloud Console: Chat API</span>
-                </a>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {chatTransport === 'erp_local' ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setChatTransport('google');
+                        void loadChatSpacesData('google');
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-200 font-bold whitespace-nowrap cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>{isUz ? 'Google Chat API sinash' : 'Проверить Google Chat API'}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setChatTransport('erp_local');
+                        void loadChatSpacesData('erp_local');
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 font-bold whitespace-nowrap cursor-pointer"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      <span>{isUz ? 'ERP Ichki Chat' : 'Чат ERP'}</span>
+                    </button>
+                  )}
+                  <a
+                    href={CHAT_CONSOLE_CONFIG_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 font-bold whitespace-nowrap shrink-0"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Cloud Console: Chat API</span>
+                  </a>
+                </div>
               </div>
 
-              {chatError && (
+              {chatError && chatTransport === 'google' && (
                 <div className="bg-rose-950/75 border border-rose-500/40 rounded-2xl p-4 text-xs text-rose-100 space-y-2.5">
                   <div className="flex items-center gap-2 font-bold text-rose-300">
                     <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -2548,10 +2772,20 @@ export default function WorkspaceHubView({
                     <div className="text-[11px] text-rose-200/90 space-y-2 pl-6">
                       <p>
                         {isUz
-                          ? 'Google Chat API ruxsatni rad etdi (403 Permission denied). Shaxsiy @gmail.com hisoblari Google Chat API ni qo‘llab-quvvatlamaydi (Business/Enterprise hisob kerak), yoki Google kirishda barcha ruxsatlar tasdiqlanmagan.'
-                          : 'Google Chat API отклонил доступ (403 Permission denied). Обычные @gmail.com аккаунты не поддерживают Google Chat API (требуется Business/Enterprise Workspace), либо при входе не были выданы все права.'}
+                          ? 'Google Chat API ruxsatni rad etdi (403 Permission denied). Shaxsiy @gmail.com hisoblari Google Chat API ni qo‘llab-quvvatlamaydi, shuning uchun ERP Ichki Chat-ga o‘tishingiz mumkin.'
+                          : 'Google Chat API отклонил доступ (403 Permission denied). Обычные @gmail.com аккаунты не поддерживают Google Chat API — вы можете переключиться на внутренний чат ERP.'}
                       </p>
                       <div className="flex flex-wrap items-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setChatTransport('erp_local');
+                            void loadChatSpacesData('erp_local');
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] cursor-pointer"
+                        >
+                          {isUz ? 'ERP Ichki Chat-ga o‘tish' : 'Переключиться на чат ERP'}
+                        </button>
                         <button
                           type="button"
                           onClick={() => void handleSignIn()}
@@ -2578,15 +2812,27 @@ export default function WorkspaceHubView({
                         Google Chat app not found. To create a Chat app, you must turn on the Chat
                         API and configure the app in the Google Cloud console.
                       </p>
-                      <a
-                        href={CHAT_CONSOLE_CONFIG_URL}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 underline font-bold text-cyan-300"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        <span>{CHAT_CONSOLE_CONFIG_URL}</span>
-                      </a>
+                      <div className="flex flex-wrap items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setChatTransport('erp_local');
+                            void loadChatSpacesData('erp_local');
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] cursor-pointer"
+                        >
+                          {isUz ? 'ERP Ichki Chat-ga o‘tish' : 'Переключиться на чат ERP'}
+                        </button>
+                        <a
+                          href={CHAT_CONSOLE_CONFIG_URL}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 underline font-bold text-cyan-300"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>{CHAT_CONSOLE_CONFIG_URL}</span>
+                        </a>
+                      </div>
                     </div>
                   )}
                 </div>

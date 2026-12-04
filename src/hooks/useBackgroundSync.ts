@@ -8,8 +8,6 @@ import {
   SYNC_CHANNEL_NAME,
   SupabaseSyncResponse,
   SyncBackendMode,
-  applyErpSyncSnapshotToLocal,
-  buildFullErpSyncSnapshot,
   clearAllPendingSyncItems,
   enqueueOfflineChange,
   executeSyncBatch,
@@ -20,6 +18,12 @@ import {
   saveSnapshotToSyncMeta,
   setSyncAuthToken,
 } from '../lib/offlineSyncQueue';
+import {
+  SnapshotOverwriteRisk,
+  analyzeSnapshotOverwriteRisk,
+  applyErpSnapshotSafely,
+  buildFullErpSyncSnapshotWithAudit,
+} from '../lib/dataProtection';
 import { useOnlineStatus } from './usePWAInstall';
 
 export interface TriggerSyncResult {
@@ -100,7 +104,7 @@ export function useBackgroundSync(options?: {
       const token = getStoredAuthToken();
       await setSyncAuthToken(token);
 
-      const snapshot = buildFullErpSyncSnapshot();
+      const snapshot = await buildFullErpSyncSnapshotWithAudit();
       await saveSnapshotToSyncMeta(snapshot);
 
       const currentItems = await getPendingSyncItems();
@@ -237,54 +241,103 @@ export function useBackgroundSync(options?: {
     [refreshQueueState]
   );
 
-  const pullFromSupabase = useCallback(async (): Promise<{
-    success: boolean;
-    source?: string;
-    updatedAt?: string | null;
-    updatedBy?: string | null;
-    hasData: boolean;
-    error?: string;
-  }> => {
-    try {
-      const res = await fetch('/api/supabase/snapshot', {
-        method: 'GET',
-        credentials: 'include',
-        headers: getAuthHeaders(),
+  const applyPulledSnapshot = useCallback(
+    async (
+      incomingSnapshot: Partial<ErpSyncSnapshot>,
+      mode: 'merge' | 'replace' = 'merge'
+    ) => {
+      const result = await applyErpSnapshotSafely(incomingSnapshot, {
+        mode,
+        reason: 'pre_pull',
+        label:
+          mode === 'merge'
+            ? "Bulut bilan birlashtirishdan oldingi avto-zaxira"
+            : "Bulutdan almashtirishdan oldingi avto-zaxira",
       });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        return {
-          success: false,
-          hasData: false,
-          error: data.error || `HTTP ${res.status}`,
-        };
-      }
-      if (!data.snapshot) {
+      await refreshQueueState();
+      return result;
+    },
+    [refreshQueueState]
+  );
+
+  const pullFromSupabase = useCallback(
+    async (options?: {
+      mode?: 'merge' | 'replace';
+      skipConfirmation?: boolean;
+    }): Promise<{
+      success: boolean;
+      source?: string;
+      updatedAt?: string | null;
+      updatedBy?: string | null;
+      hasData: boolean;
+      needsConfirmation?: boolean;
+      incomingSnapshot?: Partial<ErpSyncSnapshot>;
+      riskSummary?: SnapshotOverwriteRisk;
+      appliedMode?: 'merge' | 'replace';
+      error?: string;
+    }> => {
+      try {
+        const res = await fetch('/api/supabase/snapshot', {
+          method: 'GET',
+          credentials: 'include',
+          headers: getAuthHeaders(),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          return {
+            success: false,
+            hasData: false,
+            error: data.error || `HTTP ${res.status}`,
+          };
+        }
+        if (!data.snapshot) {
+          return {
+            success: true,
+            source: data.source,
+            updatedAt: data.updatedAt,
+            updatedBy: data.updatedBy,
+            hasData: false,
+          };
+        }
+
+        const incoming = data.snapshot as Partial<ErpSyncSnapshot>;
+        const local = await buildFullErpSyncSnapshotWithAudit();
+        const risk = analyzeSnapshotOverwriteRisk(local, incoming);
+
+        if (!options?.mode && !options?.skipConfirmation && risk.requiresConfirmation) {
+          return {
+            success: true,
+            source: data.source,
+            updatedAt: data.updatedAt,
+            updatedBy: data.updatedBy,
+            hasData: true,
+            needsConfirmation: true,
+            incomingSnapshot: incoming,
+            riskSummary: risk,
+          };
+        }
+
+        const chosenMode = options?.mode || 'merge';
+        await applyPulledSnapshot(incoming, chosenMode);
         return {
           success: true,
           source: data.source,
           updatedAt: data.updatedAt,
           updatedBy: data.updatedBy,
+          hasData: true,
+          appliedMode: chosenMode,
+          riskSummary: risk,
+        };
+      } catch (err) {
+        return {
+          success: false,
           hasData: false,
+          error: err instanceof Error ? err.message : String(err),
         };
       }
-      applyErpSyncSnapshotToLocal(data.snapshot as Partial<ErpSyncSnapshot>);
-      await refreshQueueState();
-      return {
-        success: true,
-        source: data.source,
-        updatedAt: data.updatedAt,
-        updatedBy: data.updatedBy,
-        hasData: true,
-      };
-    } catch (err) {
-      return {
-        success: false,
-        hasData: false,
-        error: err instanceof Error ? err.message : String(err),
-      };
-    }
-  }, [refreshQueueState]);
+    },
+    [applyPulledSnapshot]
+  );
 
   const clearQueue = useCallback(async () => {
     await clearAllPendingSyncItems();
@@ -380,6 +433,7 @@ export function useBackgroundSync(options?: {
     lastError,
     triggerSync,
     pullFromSupabase,
+    applyPulledSnapshot,
     clearQueue,
     refreshQueueState,
   };

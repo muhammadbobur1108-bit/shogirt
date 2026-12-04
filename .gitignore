@@ -8,3 +8,5 @@ coverage/
 !.env.example
 api/_server.mjs
 .shogirt-erp-sessions.json
+.shogirt-erp-sync-state.json
+.shogirt-erp-team-chat.json

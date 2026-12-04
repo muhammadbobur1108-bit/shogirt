@@ -40,7 +40,8 @@ import NotificationCenter from './components/NotificationCenter';
 import OfflineIndicator from './components/OfflineIndicator';
 import SyncStatusControl from './components/SyncStatusControl';
 import { checkCurrentSession, clearStoredAuthToken, logoutUser, getAuthHeaders } from './lib/authClient';
-import { enqueueOfflineChange } from './lib/offlineSyncQueue';
+import { ERP_DATA_RESTORED_EVENT, enqueueOfflineChange } from './lib/offlineSyncQueue';
+import { captureSafetySnapshot } from './lib/dataProtection';
 import {
   FactoryLedgerRow,
   OrderSizeMatrix,
@@ -119,8 +120,29 @@ export default function App() {
       setSizeMatrices(store.matrices);
       setOrders(ledgerRowsToAppOrders(store.rows, store.matrices));
     };
+    const refreshAllRestored = () => {
+      refreshFromStore();
+      try {
+        const savedBoxes = localStorage.getItem('tex_erp_warehouse_boxes');
+        if (savedBoxes) {
+          const parsedBoxes = JSON.parse(savedBoxes);
+          if (Array.isArray(parsedBoxes)) setBoxes(parsedBoxes);
+        }
+        const savedUsers = localStorage.getItem('chust_erp_users');
+        if (savedUsers) {
+          const parsedUsers = JSON.parse(savedUsers);
+          if (Array.isArray(parsedUsers) && parsedUsers.length > 0) setUsers(parsedUsers);
+        }
+      } catch {
+        // ignore storage parse error
+      }
+    };
     window.addEventListener(TEX_ORDERS_UPDATED_EVENT, refreshFromStore);
-    return () => window.removeEventListener(TEX_ORDERS_UPDATED_EVENT, refreshFromStore);
+    window.addEventListener(ERP_DATA_RESTORED_EVENT, refreshAllRestored);
+    return () => {
+      window.removeEventListener(TEX_ORDERS_UPDATED_EVENT, refreshFromStore);
+      window.removeEventListener(ERP_DATA_RESTORED_EVENT, refreshAllRestored);
+    };
   }, []);
 
   const [inventory, setInventory] = useState<InventoryItem[]>(INITIAL_INVENTORY);
@@ -362,26 +384,31 @@ export default function App() {
     }
   }, [currentUser, activeTab]);
 
-  // 0-reset handler (без возврата старых демо-данных)
+  // 0-reset handler (avval avto-zaxira saqlaydi, so'ngra demo ma'lumotlarsiz tozalaydi)
   const handleResetAllData = () => {
-    setOrders([]);
-    setLedgerRows([]);
-    setSizeMatrices({});
-    setInventory([]);
-    setCustomers([]);
-    setDefects([]);
-    setPrintTasks([]);
-    setBoxes([]);
-    try {
-      localStorage.removeItem('tex_erp_warehouse_boxes');
-      localStorage.removeItem(STORAGE_ROWS_KEY);
-      localStorage.removeItem(STORAGE_MATRICES_KEY);
-      notifyOrdersStoreUpdated();
-    } catch (e) {
-      console.warn('Failed to clear storage:', e);
-    }
-    setSelectedOrderForModal(null);
-    logAudit('DELETE', 'Система', 'Все разделы', 'all', 'Barcha bo\'limlar 0 dan tozalandi', null, null);
+    void captureSafetySnapshot(
+      'pre_reset',
+      "To'liq tozalashdan oldingi avto-zaxira"
+    ).finally(() => {
+      setOrders([]);
+      setLedgerRows([]);
+      setSizeMatrices({});
+      setInventory([]);
+      setCustomers([]);
+      setDefects([]);
+      setPrintTasks([]);
+      setBoxes([]);
+      try {
+        localStorage.removeItem('tex_erp_warehouse_boxes');
+        localStorage.removeItem(STORAGE_ROWS_KEY);
+        localStorage.removeItem(STORAGE_MATRICES_KEY);
+        notifyOrdersStoreUpdated();
+      } catch (e) {
+        console.warn('Failed to clear storage:', e);
+      }
+      setSelectedOrderForModal(null);
+      logAudit('DELETE', 'Система', 'Все разделы', 'all', 'Barcha bo\'limlar 0 dan tozalandi', null, null);
+    });
   };
 
   const handleLoadDemoData = () => {

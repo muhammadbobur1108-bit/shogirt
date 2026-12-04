@@ -1119,6 +1119,29 @@ export default function OrdersExcelGrid({
         </div>
       </div>
 
+      {rows.length === 0 && !showSavedArchive && savedOrdersCount > 0 && onToggleShowSavedArchive && (
+        <div className="bg-slate-900 border border-slate-700/80 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="text-slate-300">
+            {isUz ? (
+              <>
+                Bazangizda <strong className="text-emerald-400 tabular-nums">{savedOrdersCount}</strong> ta saqlangan zakaz mavjud · Kiritish varag&apos;i yangi zakazlar uchun toza holatda
+              </>
+            ) : (
+              <>
+                В базе сохранено <strong className="text-emerald-400 tabular-nums">{savedOrdersCount}</strong> заказов · Лист ввода открыт чистым для новых записей
+              </>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={onToggleShowSavedArchive}
+            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-amber-300 font-semibold cursor-pointer whitespace-nowrap"
+          >
+            {isUz ? `Saqlanganlarni ko'rsatish (${savedOrdersCount})` : `Показать сохранённые (${savedOrdersCount})`}
+          </button>
+        </div>
+      )}
+
       {/* ЛИСТ В СТИЛЕ MICROSOFT EXCEL */}
       <div className="bg-white border-2 border-slate-700 rounded-xl shadow-2xl overflow-hidden text-slate-950">
         {/* Строка формул / адрес активной ячейки Excel */}

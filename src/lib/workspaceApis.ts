@@ -1,4 +1,5 @@
 import { invalidateWorkspaceAccessToken, WORKSPACE_PROJECT_ID } from './workspaceAuth';
+import { getAuthHeaders } from './authClient';
 
 export class WorkspaceApiError extends Error {
   status: number;
@@ -897,3 +898,81 @@ export async function batchUpdateSpreadsheet(
   );
 }
 
+// ======================================================
+// 6. ERP SERVER TEAM CHAT FALLBACK (For @gmail.com / Offline Chat API)
+// ======================================================
+
+async function erpChatFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    credentials: 'include',
+    headers: {
+      ...getAuthHeaders(),
+      ...(init.headers || {}),
+    },
+  });
+  const text = await res.text();
+  let data: any = {};
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    data = { error: text || res.statusText };
+  }
+  if (!res.ok) {
+    throw new WorkspaceApiError(
+      data?.error || `HTTP ${res.status}: ${res.statusText}`,
+      res.status
+    );
+  }
+  return data as T;
+}
+
+export async function listErpChatSpaces(): Promise<ChatSpace[]> {
+  const data = await erpChatFetch<{ spaces?: ChatSpace[] }>('/api/erp-chat/spaces');
+  return data.spaces || [];
+}
+
+export async function createErpChatSpace(
+  displayName: string,
+  description?: string
+): Promise<ChatSpace> {
+  const data = await erpChatFetch<{ space: ChatSpace }>('/api/erp-chat/spaces', {
+    method: 'POST',
+    body: JSON.stringify({
+      displayName: displayName.trim(),
+      ...(description?.trim() ? { description: description.trim() } : {}),
+    }),
+  });
+  return data.space;
+}
+
+export async function listErpChatMessages(spaceName: string): Promise<ChatMessage[]> {
+  const data = await erpChatFetch<{ messages?: ChatMessage[] }>(
+    `/api/erp-chat/messages?spaceName=${encodeURIComponent(spaceName)}`
+  );
+  return data.messages || [];
+}
+
+export async function sendErpChatMessage(
+  spaceName: string,
+  text: string,
+  options?: SendChatMessageOptions
+): Promise<ChatMessage> {
+  const data = await erpChatFetch<{ message: ChatMessage }>('/api/erp-chat/messages', {
+    method: 'POST',
+    body: JSON.stringify({
+      spaceName,
+      text,
+      ...(options?.threadName ? { threadName: options.threadName } : {}),
+      ...(options?.threadKey ? { threadKey: options.threadKey } : {}),
+    }),
+  });
+  return data.message;
+}
+
+export async function deleteErpChatMessage(messageName: string): Promise<void> {
+  await erpChatFetch<{ success: boolean }>(
+    `/api/erp-chat/messages?messageName=${encodeURIComponent(messageName)}`,
+    { method: 'DELETE' }
+  );
+}

@@ -203,6 +203,7 @@ export default function OrdersMonitoringDashboard({
     'pack'
   ]);
   const [showBrakInSizeTable, setShowBrakInSizeTable] = useState<boolean>(true);
+  const [showRemInSizeTable, setShowRemInSizeTable] = useState<boolean>(true);
   const [hideZeroRowsInSizeTable, setHideZeroRowsInSizeTable] = useState<boolean>(true);
 
   const toggleAllStageVisibility = (stKey: keyof SizeCellValues) => {
@@ -427,26 +428,30 @@ export default function OrdersMonitoringDashboard({
     });
 
     const ordersWithStockCount = Array.from(orderStockMap.values()).filter(v => v > 0).length;
+    const totalPackWithBrak = qtyPack + qtyDefect;
     const packToOrderPct = qtyOrder > 0 ? (qtyPack / qtyOrder) * 100 : 0;
-    const defectPct = qtyDist > 0 ? (qtyDefect / qtyDist) * 100 : 0;
+    const packWithBrakToSewPct = qtySew > 0 ? (totalPackWithBrak / qtySew) * 100 : 0;
+    const defectPct = qtySew > 0 ? (qtyDefect / qtySew) * 100 : qtyDist > 0 ? (qtyDefect / qtyDist) * 100 : 0;
     const shippedToPackPct = qtyPack > 0 ? (qtyShipped / qtyPack) * 100 : 0;
 
-    // Stage differences
+    // Stage differences & remainders
     const diffCutDist = qtyCut - qtyDist;
     const diffDistSew = qtyDist - qtySew;
     const diffSewPack1 = qtySew - qtyPack;
-    const totalPackWithBrak = qtyPack + qtyDefect;
     const diffSewTotalPack = qtySew - totalPackWithBrak;
     const diffDistTotalPack = qtyDist - totalPackWithBrak;
+    const remSewTotalPack = diffSewTotalPack;
 
     let prevOrder = 0;
     let prevDist = 0;
+    let prevSew = 0;
     let prevPack = 0;
     let prevDefect = 0;
     let prevShipped = 0;
     prevMonthRows.forEach(r => {
       prevOrder += r.qtyOrder || 0;
       prevDist += r.qtyDistribution || 0;
+      prevSew += r.qtySewing || 0;
       prevPack += r.qtyPackaging || 0;
       prevDefect += r.qtyDefect || 0;
       prevShipped += r.qtyShipped || 0;
@@ -454,7 +459,8 @@ export default function OrdersMonitoringDashboard({
     const orderDeltaPct = prevOrder > 0 ? ((qtyOrder - prevOrder) / prevOrder) * 100 : null;
     const packDeltaPct = prevPack > 0 ? ((qtyPack - prevPack) / prevPack) * 100 : null;
     const shipDeltaPct = prevShipped > 0 ? ((qtyShipped - prevShipped) / prevShipped) * 100 : null;
-    const prevDefectPct = prevDist > 0 ? (prevDefect / prevDist) * 100 : null;
+    const prevDefectPct =
+      prevSew > 0 ? (prevDefect / prevSew) * 100 : prevDist > 0 ? (prevDefect / prevDist) * 100 : null;
     const defectDeltaPP = prevDefectPct !== null ? defectPct - prevDefectPct : null;
 
     return {
@@ -470,8 +476,10 @@ export default function OrdersMonitoringDashboard({
       totalPackWithBrak,
       qtyShipped,
       qtyStock,
+      remSewTotalPack,
       ordersWithStockCount,
       packToOrderPct,
+      packWithBrakToSewPct,
       defectPct,
       shippedToPackPct,
       orderDeltaPct,
@@ -589,10 +597,12 @@ export default function OrdersMonitoringDashboard({
     });
 
     return Array.from(map.values()).map(g => {
-      const defectPct = g.qtyDist > 0 ? (g.qtyDefect / g.qtyDist) * 100 : 0;
-      const packOrderPct = g.qtyOrder > 0 ? (g.qtyPack / g.qtyOrder) * 100 : 0;
-      const shipPackPct = g.qtyPack > 0 ? (g.qtyShipped / g.qtyPack) * 100 : 0;
       const totalPackWithBrak = g.qtyPack + g.qtyDefect;
+      const defectPct =
+        g.qtySew > 0 ? (g.qtyDefect / g.qtySew) * 100 : g.qtyDist > 0 ? (g.qtyDefect / g.qtyDist) * 100 : 0;
+      const packOrderPct = g.qtyOrder > 0 ? (g.qtyPack / g.qtyOrder) * 100 : 0;
+      const packCloseSewPct = g.qtySew > 0 ? (totalPackWithBrak / g.qtySew) * 100 : 0;
+      const shipPackPct = g.qtyPack > 0 ? (g.qtyShipped / g.qtyPack) * 100 : 0;
       const diffCutDist = g.qtyCut - g.qtyDist;
       const diffDistSew = g.qtyDist - g.qtySew;
       const diffSewPack1 = g.qtySew - g.qtyPack;
@@ -617,8 +627,10 @@ export default function OrdersMonitoringDashboard({
         ...g,
         defectPct,
         packOrderPct,
+        packCloseSewPct,
         shipPackPct,
         totalPackWithBrak,
+        remSewTotalPack: diffSewTotalPack,
         diffCutDist,
         diffDistSew,
         diffSewPack1,
@@ -754,9 +766,9 @@ export default function OrdersMonitoringDashboard({
     });
 
     const rows = Array.from(map.values()).map(item => {
-      const rem = item.order - item.pack;
+      const rem = item.sew - item.pack;
       const cutPct = item.order > 0 ? (item.cut / item.order) * 100 : 0;
-      const closePct = item.order > 0 ? (item.pack / item.order) * 100 : 0;
+      const closePct = item.sew > 0 ? (item.pack / item.sew) * 100 : 0;
       return {
         ...item,
         ordersCount: item.ordersSet.size,
@@ -780,7 +792,7 @@ export default function OrdersMonitoringDashboard({
     );
 
     const totalCutPct = totals.order > 0 ? (totals.cut / totals.order) * 100 : 0;
-    const totalClosePct = totals.order > 0 ? (totals.pack / totals.order) * 100 : 0;
+    const totalClosePct = totals.sew > 0 ? (totals.pack / totals.sew) * 100 : 0;
 
     return { rows, totals, totalCutPct, totalClosePct };
   }, [scopedRows, sizeMatrices, selectedSizeFilter]);
@@ -911,16 +923,16 @@ export default function OrdersMonitoringDashboard({
             isUz ? 'Zakazlar' : 'Заказов',
             isUz ? 'Buyurtma' : 'Заказ',
             isUz ? 'Kroy' : 'Крой',
-            isUz ? 'Taqsimot' : 'Раздача',
-            isUz ? 'Tikuv' : 'Пошив',
-            isUz ? 'Qadoq (1-s)' : 'Упак (1-с)',
+            isUz ? 'Razdacha' : 'Раздача',
+            isUz ? 'Poshiv' : 'Пошив',
+            isUz ? 'Upakovka (1-sort)' : 'Упаковка (1-сорт)',
             isUz ? 'Brak (%)' : 'Брак (%)',
             isUz ? "Jo'natildi" : 'Отгр.',
-            isUz ? 'Qoldiq' : 'Остаток',
-            isUz ? 'Kroy−Razd' : 'Крой−Разд',
-            isUz ? 'Razd−Tik' : 'Разд−Пош',
-            isUz ? 'Tik−Up(1s)' : 'Пош−Уп(1с)',
-            isUz ? 'Tik−(1s+Br)' : 'Пош−(1с+Бр)'
+            isUz ? 'Qoldiq (Poshiv−(Upak+Brak))' : 'Остаток (Пошив−(Упак+Бр))',
+            isUz ? 'Kroy − Razdacha' : 'Крой − Раздача',
+            isUz ? 'Razdacha − Poshiv' : 'Раздача − Пошив',
+            isUz ? 'Poshiv − Upakovka (1-sort)' : 'Пошив − Упаковка (1-сорт)',
+            isUz ? 'Poshiv − (Upakovka + Brak)' : 'Пошив − (Упаковка + Брак)'
           ]
         ],
         body: [
@@ -933,7 +945,7 @@ export default function OrdersMonitoringDashboard({
             fmtSpaceInt(kpiStats.qtyPack),
             `${fmtSpaceInt(kpiStats.qtyDefect)} (${fmtCommaPct(kpiStats.defectPct)})`,
             fmtSpaceInt(kpiStats.qtyShipped),
-            fmtSpaceInt(kpiStats.qtyStock),
+            fmtSpaceInt(kpiStats.remSewTotalPack),
             fmtSpaceInt(kpiStats.diffCutDist),
             fmtSpaceInt(kpiStats.diffDistSew),
             fmtSpaceInt(kpiStats.diffSewPack1),
@@ -941,7 +953,7 @@ export default function OrdersMonitoringDashboard({
           ]
         ],
         theme: 'grid',
-        styles: { font: fontName, fontSize: 7.5, halign: 'center' },
+        styles: { font: fontName, fontSize: 6.8, halign: 'center' },
         headStyles: { fillColor: [11, 24, 56], textColor: [255, 255, 255], fontStyle: 'bold' },
         margin: { left: 8, right: 8 }
       });
@@ -956,9 +968,10 @@ export default function OrdersMonitoringDashboard({
             isUz ? 'Zakaz' : 'Заказ',
             isUz ? 'Model' : 'Модель',
             isUz ? 'Buyurtma' : 'Заказ',
-            isUz ? 'Taqsimot' : 'Раздача',
+            isUz ? 'Tikuv (Poshiv)' : 'Пошив',
             isUz ? 'Qadoq' : 'Упак.',
             isUz ? 'Brak %' : 'Брак %',
+            isUz ? '(Qadoq+Brak)/Poshiv' : '(Упак.+Брак)/Пошив',
             isUz ? "Jo'natildi" : 'Отгр.',
             isUz ? 'Qoldiq' : 'Остаток',
             isUz ? 'Holat' : 'Статус'
@@ -969,11 +982,12 @@ export default function OrdersMonitoringDashboard({
           o.orderNo,
           o.model,
           fmtSpaceInt(o.qtyOrder),
-          fmtSpaceInt(o.qtyDist),
+          fmtSpaceInt(o.qtySew),
           fmtSpaceInt(o.qtyPack),
           fmtCommaPct(o.defectPct),
+          fmtCommaPct(o.packCloseSewPct),
           fmtSpaceInt(o.qtyShipped),
-          fmtSpaceInt(o.qtyStock),
+          fmtSpaceInt(o.remSewTotalPack),
           o.statusLabel
         ]),
         theme: 'grid',
@@ -1129,11 +1143,11 @@ export default function OrdersMonitoringDashboard({
             isUz ? 'Zakaz' : 'Заказ',
             isUz ? 'Model' : 'Модель',
             isUz ? 'Buyurtma' : 'Заказ',
-            isUz ? 'Taqsimot' : 'Раздача',
+            isUz ? 'Poshiv' : 'Пошив',
             isUz ? 'Qadoq' : 'Упак.',
             isUz ? 'Brak' : 'Брак',
             isUz ? 'Brak %' : 'Брак %',
-            isUz ? 'Qadoq/Buyurtma' : 'Упак/Заказ',
+            isUz ? '(Qadoq+Brak) / Poshiv' : '(Упак.+Брак) / Пошив',
             isUz ? "Jo'natildi" : 'Отгр.',
             isUz ? 'Qoldiq' : 'Остаток',
             isUz ? "Jo'nat.%" : 'Отгр.%',
@@ -1146,13 +1160,13 @@ export default function OrdersMonitoringDashboard({
             isUz ? 'JAMI' : 'ИТОГО',
             '',
             fmtSpaceInt(kpiStats.qtyOrder),
-            fmtSpaceInt(kpiStats.qtyDist),
+            fmtSpaceInt(kpiStats.qtySew),
             fmtSpaceInt(kpiStats.qtyPack),
             fmtSpaceInt(kpiStats.qtyDefect),
             fmtCommaPct(kpiStats.defectPct),
-            fmtCommaPct(kpiStats.packToOrderPct),
+            fmtCommaPct(kpiStats.packWithBrakToSewPct),
             fmtSpaceInt(kpiStats.qtyShipped),
-            fmtSpaceInt(kpiStats.qtyStock),
+            fmtSpaceInt(kpiStats.remSewTotalPack),
             fmtCommaPct(kpiStats.shippedToPackPct),
             String(kpiStats.ordersCount)
           ],
@@ -1161,13 +1175,13 @@ export default function OrdersMonitoringDashboard({
             o.orderNo,
             o.model,
             fmtSpaceInt(o.qtyOrder),
-            fmtSpaceInt(o.qtyDist),
+            fmtSpaceInt(o.qtySew),
             fmtSpaceInt(o.qtyPack),
             fmtSpaceInt(o.qtyDefect),
             fmtCommaPct(o.defectPct),
-            fmtCommaPct(o.packOrderPct),
+            fmtCommaPct(o.packCloseSewPct),
             fmtSpaceInt(o.qtyShipped),
-            fmtSpaceInt(o.qtyStock),
+            fmtSpaceInt(o.remSewTotalPack),
             fmtCommaPct(o.shipPackPct),
             o.statusLabel
           ])
@@ -1209,35 +1223,42 @@ export default function OrdersMonitoringDashboard({
             isUz ? 'Zakaz' : 'Заказ',
             isUz ? "Rang / o'lcham" : 'Цвет / рост',
             isUz ? 'Buyurtma' : 'Заказ',
-            isUz ? 'Taqsimot' : 'Раздача',
+            isUz ? 'Poshiv' : 'Пошив',
             isUz ? 'Qadoq' : 'Упак.',
             isUz ? 'Brak' : 'Брак',
             isUz ? 'Brak %' : 'Брак %',
             isUz ? "Jo'natildi" : 'Отгр.',
             isUz ? 'Qoldiq' : 'Остаток',
+            isUz ? '(Qadoq+Brak) / Poshiv' : '(Упак.+Брак) / Пошив',
             isUz ? 'Oy' : 'Месяц',
             isUz ? 'Izoh' : 'Примечание'
           ]
         ],
         body: scopedRows.map((r, i) => {
-          const defPct = r.qtyDistribution > 0 ? (r.qtyDefect / r.qtyDistribution) * 100 : 0;
+          const sew = r.qtySewing || 0;
+          const pack = r.qtyPackaging || 0;
+          const brak = r.qtyDefect || 0;
+          const defPct = sew > 0 ? (brak / sew) * 100 : r.qtyDistribution > 0 ? (brak / r.qtyDistribution) * 100 : 0;
+          const closeSewPct = sew > 0 ? ((pack + brak) / sew) * 100 : 0;
+          const remSewTotal = sew - (pack + brak);
           return [
             String(i + 1),
             r.orderNo || '—',
             [r.color || (isUz ? 'Rangsiz' : 'Без цвета'), r.rost].filter(Boolean).join(' • '),
             fmtSpaceInt(r.qtyOrder),
-            fmtSpaceInt(r.qtyDistribution),
-            fmtSpaceInt(r.qtyPackaging),
-            fmtSpaceInt(r.qtyDefect),
+            fmtSpaceInt(sew),
+            fmtSpaceInt(pack),
+            fmtSpaceInt(brak),
             fmtCommaPct(defPct),
             fmtSpaceInt(r.qtyShipped),
-            fmtSpaceInt(r.qtyStock),
+            fmtSpaceInt(remSewTotal),
+            fmtCommaPct(closeSewPct),
             r.month || '',
             r.notes || ''
           ];
         }),
         theme: 'grid',
-        styles: { font: fontName, fontSize: 6.8, cellPadding: 1.2 },
+        styles: { font: fontName, fontSize: 6.5, cellPadding: 1.2 },
         headStyles: { fillColor: [11, 24, 56], textColor: [255, 255, 255] },
         margin: { left: 8, right: 8 }
       });
@@ -1271,11 +1292,11 @@ export default function OrdersMonitoringDashboard({
             isUz ? 'Buyurtma' : 'Заказ',
             isUz ? 'Kroy' : 'Крой',
             isUz ? 'Kroy %' : 'Крой %',
-            isUz ? 'Taqsimot' : 'Раздача',
-            isUz ? 'Tikuv' : 'Пошив',
+            isUz ? 'Razdacha' : 'Раздача',
+            isUz ? 'Poshiv' : 'Пошив',
             isUz ? 'Qadoq' : 'Упак.',
-            isUz ? 'Qoldiq' : 'Остаток',
-            isUz ? 'Qadoq/Buyurtma' : 'Упак/Заказ'
+            isUz ? 'Qoldiq (Poshiv−Qadoq)' : 'Остаток (Пошив−Упак.)',
+            isUz ? 'Qadoq / Poshiv' : 'Упак. / Пошив'
           ]
         ],
         body: [
@@ -1338,6 +1359,7 @@ export default function OrdersMonitoringDashboard({
       doc.text(getPdfFilterSubtitle(), 12, 20);
 
       const activeStgDefs = STAGE_DEFS.filter(s => visibleAllStages.includes(s.key));
+      const rowSpanTotal = activeStgDefs.length + (showRemInSizeTable ? 1 : 0);
       const head = [
         [
           '№',
@@ -1346,12 +1368,14 @@ export default function OrdersMonitoringDashboard({
           isUz ? 'Etap' : 'Этап',
           ...sizeColumnsForMatrixTable,
           isUz ? 'JAMI' : 'ВСЕГО',
-          ...(showBrakInSizeTable ? [isUz ? 'Brak' : 'Брак'] : [])
+          ...(showBrakInSizeTable ? [isUz ? 'Brak' : 'Брак'] : []),
+          ...(showRemInSizeTable ? [isUz ? 'Qoldiq (Poshiv−(Qadoq+Brak))' : 'Остаток (Пошив−(Упак.+Брак))'] : [])
         ]
       ];
       const body: any[][] = [];
       interactiveSizeRows.forEach((r, idx) => {
         const m = sizeMatrices[r.id];
+        const totalRemAll = (r.qtySewing || 0) - ((r.qtyPackaging || 0) + (r.qtyDefect || 0));
         activeStgDefs.forEach((st, stIdx) => {
           let sum = 0;
           const cells = sizeColumnsForMatrixTable.map(sz => {
@@ -1361,11 +1385,11 @@ export default function OrdersMonitoringDashboard({
           });
           if (stIdx === 0) {
             body.push([
-              { content: String(idx + 1), rowSpan: activeStgDefs.length, styles: { valign: 'middle' } },
-              { content: r.orderNo || '—', rowSpan: activeStgDefs.length, styles: { valign: 'middle' } },
+              { content: String(idx + 1), rowSpan: rowSpanTotal, styles: { valign: 'middle' } },
+              { content: r.orderNo || '—', rowSpan: rowSpanTotal, styles: { valign: 'middle' } },
               {
                 content: [r.color || (isUz ? 'Rangsiz' : 'Без цвета'), r.rost].filter(Boolean).join(' • '),
-                rowSpan: activeStgDefs.length,
+                rowSpan: rowSpanTotal,
                 styles: { valign: 'middle' }
               },
               isUz ? st.uz : st.ru,
@@ -1375,7 +1399,16 @@ export default function OrdersMonitoringDashboard({
                 ? [
                     {
                       content: fmtDashInt(r.qtyDefect),
-                      rowSpan: activeStgDefs.length,
+                      rowSpan: rowSpanTotal,
+                      styles: { valign: 'middle' }
+                    }
+                  ]
+                : []),
+              ...(showRemInSizeTable
+                ? [
+                    {
+                      content: fmtSpaceInt(totalRemAll),
+                      rowSpan: rowSpanTotal,
                       styles: { valign: 'middle' }
                     }
                   ]
@@ -1385,6 +1418,17 @@ export default function OrdersMonitoringDashboard({
             body.push([isUz ? st.uz : st.ru, ...cells, fmtSpaceInt(sum)]);
           }
         });
+        if (showRemInSizeTable) {
+          let remSum = 0;
+          const remCells = sizeColumnsForMatrixTable.map(sz => {
+            const sewV = Number(m?.values?.[sz]?.sew) || 0;
+            const packV = Number(m?.values?.[sz]?.pack) || 0;
+            const d = sewV - packV;
+            remSum += d;
+            return fmtSpaceInt(d);
+          });
+          body.push([isUz ? 'Qoldiq (Poshiv−Qadoq)' : 'Остаток (Пошив−Упак.)', ...remCells, fmtSpaceInt(remSum)]);
+        }
       });
 
       autoTable(doc, {
@@ -1448,15 +1492,15 @@ export default function OrdersMonitoringDashboard({
             isUz ? 'Model' : 'Модель',
             isUz ? 'Rang / Rost' : 'Цвет / Рост',
             isUz ? 'Kroy' : 'Крой',
-            isUz ? 'Taqsimot' : 'Раздача',
-            isUz ? 'Kroy−Razd' : 'Крой−Разд',
-            isUz ? 'Tikuv' : 'Пошив',
-            isUz ? 'Razd−Posh' : 'Разд−Пош',
-            isUz ? 'Qadoq (1-s)' : 'Уп (1-с)',
-            isUz ? 'Posh−Up(1s)' : 'Пош−Уп(1с)',
+            isUz ? 'Razdacha' : 'Раздача',
+            isUz ? 'Kroy − Razdacha' : 'Крой − Раздача',
+            isUz ? 'Poshiv' : 'Пошив',
+            isUz ? 'Razdacha − Poshiv' : 'Раздача − Пошив',
+            isUz ? 'Upakovka (1-sort)' : 'Упаковка (1-сорт)',
+            isUz ? 'Poshiv − Upakovka (1-sort)' : 'Пошив − Упаковка (1-сорт)',
             isUz ? 'Brak' : 'Брак',
-            isUz ? '1s+Brak' : '1с+Брак',
-            isUz ? 'Posh−(1s+Br)' : 'Пош−(1с+Бр)',
+            isUz ? 'Upakovka (1-sort) + Brak' : 'Упаковка (1-сорт) + Брак',
+            isUz ? 'Poshiv − (Upakovka + Brak)' : 'Пошив − (Упаковка + Брак)',
             isUz ? 'Primechaniya (Izoh)' : 'Примечание'
           ]
         ],
@@ -1505,9 +1549,9 @@ export default function OrdersMonitoringDashboard({
           })
         ],
         theme: 'grid',
-        styles: { font: fontName, fontSize: 6.1, cellPadding: 1.0 },
+        styles: { font: fontName, fontSize: 5.5, cellPadding: 0.9 },
         headStyles: { fillColor: [11, 24, 56], textColor: [255, 255, 255], fontStyle: 'bold' },
-        margin: { left: 6, right: 6 }
+        margin: { left: 5, right: 5 }
       });
 
       doc.save(fileName);
@@ -1894,7 +1938,7 @@ export default function OrdersMonitoringDashboard({
               </div>
               <div className="text-[11px] text-slate-300 mt-2 space-y-0.5">
                 <div>
-                  {isUz ? 'Taqsimot:' : 'Раздача:'} {fmtSpaceInt(kpiStats.qtyDist)} {isUz ? 'dona' : 'шт'}
+                  {isUz ? 'Poshiv:' : 'Пошив:'} {fmtSpaceInt(kpiStats.qtySew)} {isUz ? 'dona' : 'шт'}
                 </div>
                 {kpiStats.orderDeltaPct !== null ? (
                   <div className={`font-bold ${kpiStats.orderDeltaPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
@@ -1918,7 +1962,7 @@ export default function OrdersMonitoringDashboard({
               </div>
               <div className="text-[11px] text-slate-300 mt-2 space-y-0.5">
                 <div>
-                  {isUz ? 'Buyurtmaga nisbatan:' : 'От заказа:'} {fmtCommaPct(kpiStats.packToOrderPct)}
+                  {isUz ? '(Qadoq+Brak) / Poshiv:' : '(Упак.+Брак) / Пошив:'} {fmtCommaPct(kpiStats.packWithBrakToSewPct)}
                 </div>
                 {kpiStats.packDeltaPct !== null ? (
                   <div className={`font-bold ${kpiStats.packDeltaPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
@@ -1927,7 +1971,7 @@ export default function OrdersMonitoringDashboard({
                   </div>
                 ) : (
                   <div className="text-emerald-300 font-semibold">
-                    {isUz ? `Tikuv: ${fmtSpaceInt(kpiStats.qtySew)} dona` : `Пошив: ${fmtSpaceInt(kpiStats.qtySew)} шт`}
+                    {isUz ? `Poshiv: ${fmtSpaceInt(kpiStats.qtySew)} dona` : `Пошив: ${fmtSpaceInt(kpiStats.qtySew)} шт`}
                   </div>
                 )}
               </div>
@@ -1979,17 +2023,17 @@ export default function OrdersMonitoringDashboard({
 
             <div className="bg-[#0b1838]/95 border border-[#1e3a6e] border-t-2 border-t-purple-400 rounded-lg p-3.5 shadow-lg">
               <div className="text-[10px] font-black uppercase tracking-wider text-slate-300">
-                {isUz ? "OMBOR QOLDIG'I" : 'ОСТАТОК НА СКЛАДЕ'}
+                {isUz ? 'QOLDIQ (POSHIV − (UPAKOVKA + BRAK))' : 'ОСТАТОК (ПОШИВ − (УПАК. + БРАК))'}
               </div>
-              <div className="text-2xl sm:text-3xl font-black text-white mt-1.5 font-mono tabular-nums">
-                {fmtSpaceInt(kpiStats.qtyStock)}
+              <div className="text-2xl sm:text-3xl font-black text-amber-300 mt-1.5 font-mono tabular-nums">
+                {fmtSpaceInt(kpiStats.remSewTotalPack)}
               </div>
               <div className="text-[11px] text-slate-300 mt-2 space-y-0.5">
-                <div>{isUz ? "Qadoqlangan − jo'natilgan" : 'Упаковано − отгружено'}</div>
+                <div>{isUz ? 'Poshiv − (Upakovka + Brak)' : 'Пошив − (Упаковка + Брак)'}</div>
                 <div>
-                  {isUz ? "Qoldig'i bor zakazlar:" : 'Заказов с остатком:'}{' '}
+                  {isUz ? "Ombor qoldig'i (Qadoq−Jo'n.):" : 'На складе (Упак.−Отгр.):'}{' '}
                   <strong className="text-white">
-                    {kpiStats.ordersWithStockCount} {isUz ? 'ta' : 'шт'}
+                    {fmtSpaceInt(kpiStats.qtyStock)} {isUz ? 'dona' : 'шт'}
                   </strong>
                 </div>
               </div>
@@ -2053,7 +2097,7 @@ export default function OrdersMonitoringDashboard({
               <div className="bg-[#060f28] border border-[#1e3a6e] rounded-lg px-3 py-2 flex items-center justify-between">
                 <div>
                   <div className="text-[10px] font-sans font-bold text-slate-300">
-                    {isUz ? 'Kroy − Razdacha farqi' : 'Крой − Раздача'}
+                    {isUz ? 'Kroy − Razdacha' : 'Крой − Раздача'}
                   </div>
                   <div className={`text-base font-black ${getDiffBadgeClass(kpiStats.diffCutDist)}`}>
                     {fmtSpaceInt(kpiStats.diffCutDist)}
@@ -2067,7 +2111,7 @@ export default function OrdersMonitoringDashboard({
               <div className="bg-[#060f28] border border-[#1e3a6e] rounded-lg px-3 py-2 flex items-center justify-between">
                 <div>
                   <div className="text-[10px] font-sans font-bold text-slate-300">
-                    {isUz ? 'Razdacha − Poshiv farqi' : 'Раздача − Пошив'}
+                    {isUz ? 'Razdacha − Poshiv' : 'Раздача − Пошив'}
                   </div>
                   <div className={`text-base font-black ${getDiffBadgeClass(kpiStats.diffDistSew)}`}>
                     {fmtSpaceInt(kpiStats.diffDistSew)}
@@ -2081,7 +2125,7 @@ export default function OrdersMonitoringDashboard({
               <div className="bg-[#060f28] border border-[#1e3a6e] rounded-lg px-3 py-2 flex items-center justify-between">
                 <div>
                   <div className="text-[10px] font-sans font-bold text-slate-300">
-                    {isUz ? 'Poshiv − Upakovka (1-sort)' : 'Пошив − Упак. (1-сорт)'}
+                    {isUz ? 'Poshiv − Upakovka (1-sort)' : 'Пошив − Упаковка (1-сорт)'}
                   </div>
                   <div className={`text-base font-black ${getDiffBadgeClass(kpiStats.diffSewPack1)}`}>
                     {fmtSpaceInt(kpiStats.diffSewPack1)}
@@ -2095,7 +2139,7 @@ export default function OrdersMonitoringDashboard({
               <div className="bg-[#060f28] border border-[#1e3a6e] rounded-lg px-3 py-2 flex items-center justify-between">
                 <div>
                   <div className="text-[10px] font-sans font-bold text-slate-300">
-                    {isUz ? 'Poshiv − (1-sort + Brak)' : 'Пошив − (1-сорт + Брак)'}
+                    {isUz ? 'Poshiv − (Upakovka + Brak)' : 'Пошив − (Упаковка + Брак)'}
                   </div>
                   <div className={`text-base font-black ${getDiffBadgeClass(kpiStats.diffSewTotalPack)}`}>
                     {fmtSpaceInt(kpiStats.diffSewTotalPack)}
@@ -2608,11 +2652,11 @@ export default function OrdersMonitoringDashboard({
                     <th className="py-2 px-2.5 text-left">{isUz ? 'Zakaz' : 'Заказ'}</th>
                     <th className="py-2 px-2.5 text-left">{isUz ? 'Model' : 'Модель'}</th>
                     <th className="py-2 px-2.5 text-right">{isUz ? 'Buyurtma' : 'Заказ'}</th>
-                    <th className="py-2 px-2.5 text-right">{isUz ? 'Taqsimot' : 'Раздача'}</th>
+                    <th className="py-2 px-2.5 text-right">{isUz ? 'Poshiv' : 'Пошив'}</th>
                     <th className="py-2 px-2.5 text-right">{isUz ? 'Qadoq' : 'Упак.'}</th>
                     <th className="py-2 px-2.5 text-right">{isUz ? 'Brak' : 'Брак'}</th>
                     <th className="py-2 px-2.5 text-right">{isUz ? 'Brak %' : 'Брак %'}</th>
-                    <th className="py-2 px-2.5 text-right">{isUz ? 'Qadoq / Buyurtma' : 'Упак. / Заказ'}</th>
+                    <th className="py-2 px-2.5 text-right">{isUz ? '(Qadoq+Brak) / Poshiv' : '(Упак.+Брак) / Пошив'}</th>
                     <th className="py-2 px-2.5 text-right">{isUz ? "Jo'natildi" : 'Отгр.'}</th>
                     <th className="py-2 px-2.5 text-right">{isUz ? 'Qoldiq' : 'Остаток'}</th>
                     <th className="py-2 px-2.5 text-right">{isUz ? "Jo'nat. %" : 'Отгр. %'}</th>
@@ -2625,13 +2669,13 @@ export default function OrdersMonitoringDashboard({
                     <td className="py-2 px-2.5 font-sans">{isUz ? 'JAMI' : 'ИТОГО'}</td>
                     <td className="py-2 px-2.5"></td>
                     <td className="py-2 px-2.5 text-right">{fmtSpaceInt(kpiStats.qtyOrder)}</td>
-                    <td className="py-2 px-2.5 text-right">{fmtSpaceInt(kpiStats.qtyDist)}</td>
+                    <td className="py-2 px-2.5 text-right text-emerald-300">{fmtSpaceInt(kpiStats.qtySew)}</td>
                     <td className="py-2 px-2.5 text-right">{fmtSpaceInt(kpiStats.qtyPack)}</td>
                     <td className="py-2 px-2.5 text-right">{fmtSpaceInt(kpiStats.qtyDefect)}</td>
                     <td className="py-2 px-2.5 text-right">{fmtCommaPct(kpiStats.defectPct)}</td>
-                    <td className="py-2 px-2.5 text-right">{fmtCommaPct(kpiStats.packToOrderPct)}</td>
+                    <td className="py-2 px-2.5 text-right">{fmtCommaPct(kpiStats.packWithBrakToSewPct)}</td>
                     <td className="py-2 px-2.5 text-right">{fmtSpaceInt(kpiStats.qtyShipped)}</td>
-                    <td className="py-2 px-2.5 text-right">{fmtSpaceInt(kpiStats.qtyStock)}</td>
+                    <td className="py-2 px-2.5 text-right text-amber-300">{fmtSpaceInt(kpiStats.remSewTotalPack)}</td>
                     <td className="py-2 px-2.5 text-right">{fmtCommaPct(kpiStats.shippedToPackPct)}</td>
                     <td className="py-2 px-2.5 font-sans">
                       {isUz ? 'Zakazlar:' : 'Заказов:'} {kpiStats.ordersCount}
@@ -2659,17 +2703,17 @@ export default function OrdersMonitoringDashboard({
                           <td className="py-1.5 px-2.5 font-sans font-black text-white whitespace-nowrap">{ord.orderNo}</td>
                           <td className="py-1.5 px-2.5 font-sans text-slate-200 whitespace-nowrap">{ord.model}</td>
                           <td className="py-1.5 px-2.5 text-right text-slate-100">{fmtDashInt(ord.qtyOrder)}</td>
-                          <td className="py-1.5 px-2.5 text-right text-slate-100">{fmtDashInt(ord.qtyDist)}</td>
+                          <td className="py-1.5 px-2.5 text-right text-emerald-300 font-bold">{fmtDashInt(ord.qtySew)}</td>
                           <td className="py-1.5 px-2.5 text-right text-white font-bold">{fmtDashInt(ord.qtyPack)}</td>
                           <td className="py-1.5 px-2.5 text-right text-slate-200">{fmtDashInt(ord.qtyDefect)}</td>
                           <td className={`py-1.5 px-2.5 text-right ${getDefectPctBg(ord.defectPct)}`}>
                             {fmtCommaPct(ord.defectPct)}
                           </td>
-                          <td className={`py-1.5 px-2.5 text-right font-bold ${getClosePctBg(ord.packOrderPct)}`}>
-                            {fmtCommaPct(ord.packOrderPct)}
+                          <td className={`py-1.5 px-2.5 text-right font-bold ${getClosePctBg(ord.packCloseSewPct)}`}>
+                            {fmtCommaPct(ord.packCloseSewPct)}
                           </td>
                           <td className="py-1.5 px-2.5 text-right text-slate-100">{fmtDashInt(ord.qtyShipped)}</td>
-                          <td className="py-1.5 px-2.5 text-right font-bold text-amber-300">{fmtDashInt(ord.qtyStock)}</td>
+                          <td className="py-1.5 px-2.5 text-right font-bold text-amber-300">{fmtSpaceInt(ord.remSewTotalPack)}</td>
                           <td className="py-1.5 px-2.5 text-right text-slate-200">{fmtCommaPct(ord.shipPackPct)}</td>
                           <td className={`py-1.5 px-2.5 font-sans font-bold whitespace-nowrap ${ord.statusTone}`}>
                             {ord.statusLabel}
@@ -2733,13 +2777,13 @@ export default function OrdersMonitoringDashboard({
                     <th className="py-2 px-2.5 text-left">{isUz ? 'Zakaz' : 'Заказ'}</th>
                     <th className="py-2 px-2.5 text-left">{isUz ? "Rang / o'lcham" : 'Цвет / рост'}</th>
                     <th className="py-2 px-2.5 text-right">{isUz ? 'Buyurtma' : 'Заказ'}</th>
-                    <th className="py-2 px-2.5 text-right">{isUz ? 'Taqsimot' : 'Раздача'}</th>
+                    <th className="py-2 px-2.5 text-right">{isUz ? 'Poshiv' : 'Пошив'}</th>
                     <th className="py-2 px-2.5 text-right">{isUz ? 'Qadoq' : 'Упак.'}</th>
                     <th className="py-2 px-2.5 text-right">{isUz ? 'Brak' : 'Брак'}</th>
                     <th className="py-2 px-2.5 text-right">{isUz ? 'Brak %' : 'Брак %'}</th>
                     <th className="py-2 px-2.5 text-right">{isUz ? "Jo'natildi" : 'Отгр.'}</th>
                     <th className="py-2 px-2.5 text-right">{isUz ? 'Qoldiq' : 'Остаток'}</th>
-                    <th className="py-2 px-2.5 text-right">{isUz ? 'Qadoq / Buyurtma' : 'Упак. / Заказ'}</th>
+                    <th className="py-2 px-2.5 text-right">{isUz ? '(Qadoq+Brak) / Poshiv' : '(Упак.+Брак) / Пошив'}</th>
                     <th className="py-2 px-2.5 text-left">{isUz ? 'Oy' : 'Месяц'}</th>
                     <th className="py-2 px-2.5 text-left">{isUz ? 'Izoh' : 'Прим.'}</th>
                   </tr>
@@ -2753,9 +2797,17 @@ export default function OrdersMonitoringDashboard({
                     </tr>
                   ) : (
                     scopedRows.map((row, idx) => {
+                      const rowSew = row.qtySewing || 0;
+                      const rowPack = row.qtyPackaging || 0;
+                      const rowBrak = row.qtyDefect || 0;
                       const rowDefectPct =
-                        row.qtyDistribution > 0 ? (row.qtyDefect / row.qtyDistribution) * 100 : 0;
-                      const rowPackOrderPct = row.qtyOrder > 0 ? (row.qtyPackaging / row.qtyOrder) * 100 : 0;
+                        rowSew > 0
+                          ? (rowBrak / rowSew) * 100
+                          : row.qtyDistribution > 0
+                          ? (rowBrak / row.qtyDistribution) * 100
+                          : 0;
+                      const rowPackSewPct = rowSew > 0 ? ((rowPack + rowBrak) / rowSew) * 100 : 0;
+                      const rowRemSewTotal = rowSew - (rowPack + rowBrak);
                       const colorRostLabel = [row.color || (isUz ? 'Rangsiz' : 'Без цвета'), row.rost].filter(Boolean).join(' • ');
 
                       return (
@@ -2771,16 +2823,16 @@ export default function OrdersMonitoringDashboard({
                             {colorRostLabel}
                           </td>
                           <td className="py-1.5 px-2.5 text-right text-slate-100">{fmtDashInt(row.qtyOrder)}</td>
-                          <td className="py-1.5 px-2.5 text-right text-slate-100">{fmtDashInt(row.qtyDistribution)}</td>
-                          <td className="py-1.5 px-2.5 text-right text-white font-bold">{fmtDashInt(row.qtyPackaging)}</td>
-                          <td className="py-1.5 px-2.5 text-right text-slate-200">{fmtDashInt(row.qtyDefect)}</td>
+                          <td className="py-1.5 px-2.5 text-right text-emerald-300 font-bold">{fmtDashInt(rowSew)}</td>
+                          <td className="py-1.5 px-2.5 text-right text-white font-bold">{fmtDashInt(rowPack)}</td>
+                          <td className="py-1.5 px-2.5 text-right text-slate-200">{fmtDashInt(rowBrak)}</td>
                           <td className={`py-1.5 px-2.5 text-right ${getDefectPctBg(rowDefectPct)}`}>
                             {fmtCommaPct(rowDefectPct)}
                           </td>
                           <td className="py-1.5 px-2.5 text-right text-slate-100">{fmtDashInt(row.qtyShipped)}</td>
-                          <td className="py-1.5 px-2.5 text-right font-bold text-amber-300">{fmtDashInt(row.qtyStock)}</td>
-                          <td className={`py-1.5 px-2.5 text-right font-bold ${getClosePctBg(rowPackOrderPct)}`}>
-                            {fmtCommaPct(rowPackOrderPct)}
+                          <td className="py-1.5 px-2.5 text-right font-bold text-amber-300">{fmtSpaceInt(rowRemSewTotal)}</td>
+                          <td className={`py-1.5 px-2.5 text-right font-bold ${getClosePctBg(rowPackSewPct)}`}>
+                            {fmtCommaPct(rowPackSewPct)}
                           </td>
                           <td className="py-1.5 px-2.5 font-sans text-slate-200 whitespace-nowrap">{row.month}</td>
                           <td className="py-1.5 px-2.5 font-sans text-slate-300 truncate max-w-[160px]" title={row.notes}>
@@ -2860,7 +2912,7 @@ export default function OrdersMonitoringDashboard({
                 {fmtSpaceInt(sizeAnalytics.totals.pack)}
               </div>
               <div className="text-[11px] text-emerald-300 mt-2 font-bold">
-                {isUz ? 'Yopilish:' : 'Закрытие:'} {fmtCommaPct(sizeAnalytics.totalClosePct)}
+                {isUz ? 'Yopilish (Qadoq / Poshiv):' : 'Закрытие (Упак. / Пошив):'} {fmtCommaPct(sizeAnalytics.totalClosePct)}
               </div>
             </div>
 
@@ -2871,9 +2923,15 @@ export default function OrdersMonitoringDashboard({
               <div className="text-2xl sm:text-3xl font-black text-rose-400 mt-1.5 font-mono tabular-nums">
                 {fmtSpaceInt(kpiStats.qtyDefect)}
               </div>
-              <div className="text-[11px] text-slate-300 mt-2">
-                {isUz ? 'Qoldiq (Buyurtma−Qadoq):' : 'Остаток:'}{' '}
-                <strong className="text-amber-300">{fmtSpaceInt(sizeAnalytics.totals.rem)}</strong>
+              <div className="text-[11px] text-slate-300 mt-2 space-y-0.5">
+                <div>
+                  {isUz ? 'Qoldiq (Poshiv−Qadoq):' : 'Остаток (Пошив−Упак.):'}{' '}
+                  <strong className="text-amber-300">{fmtSpaceInt(sizeAnalytics.totals.rem)}</strong>
+                </div>
+                <div>
+                  {isUz ? 'Umumiy qoldiq (Poshiv−(Qadoq+Brak)):' : 'Общий ост. (Пошив−(Упак.+Брак)):'}{' '}
+                  <strong className="text-cyan-300">{fmtSpaceInt(kpiStats.remSewTotalPack)}</strong>
+                </div>
               </div>
             </div>
           </div>
@@ -2985,6 +3043,17 @@ export default function OrdersMonitoringDashboard({
                 </button>
                 <button
                   type="button"
+                  onClick={() => setShowRemInSizeTable(prev => !prev)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer border transition-all whitespace-nowrap shrink-0 ${
+                    showRemInSizeTable
+                      ? 'bg-amber-400 text-slate-950 border-amber-300 font-black'
+                      : 'bg-[#102048] text-slate-300 border-[#1e3a6e]'
+                  }`}
+                >
+                  {isUz ? 'Qoldiq' : 'Остаток'}
+                </button>
+                <button
+                  type="button"
                   onClick={() => setHideZeroRowsInSizeTable(prev => !prev)}
                   className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer border transition-all whitespace-nowrap shrink-0 ${
                     hideZeroRowsInSizeTable
@@ -3059,13 +3128,18 @@ export default function OrdersMonitoringDashboard({
                         {isUz ? 'Brak' : 'Брак'}
                       </th>
                     )}
+                    {showRemInSizeTable && (
+                      <th className="py-2 px-2.5 text-right bg-amber-950/60 text-amber-300 whitespace-nowrap">
+                        {isUz ? 'Qoldiq (Poshiv−(Qadoq+Brak))' : 'Остаток (Пошив−(Упак.+Брак))'}
+                      </th>
+                    )}
                   </tr>
                 </thead>
                 <tbody className="font-mono tabular-nums">
                   {interactiveSizeRows.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={6 + sizeColumnsForMatrixTable.length + (showBrakInSizeTable ? 1 : 0)}
+                        colSpan={6 + sizeColumnsForMatrixTable.length + (showBrakInSizeTable ? 1 : 0) + (showRemInSizeTable ? 1 : 0)}
                         className="py-10 text-center text-slate-400 font-sans"
                       >
                         {isUz ? "Ma'lumot topilmadi" : 'Данные не найдены'}
@@ -3075,6 +3149,16 @@ export default function OrdersMonitoringDashboard({
                     interactiveSizeRows.map((row, rIdx) => {
                       const m = sizeMatrices[row.id];
                       const activeStageDefs = STAGE_DEFS.filter(s => visibleAllStages.includes(s.key));
+                      const totalRowSpan = activeStageDefs.length + (showRemInSizeTable ? 1 : 0);
+                      const rowRemWithBrak = (row.qtySewing || 0) - ((row.qtyPackaging || 0) + (row.qtyDefect || 0));
+                      let rowRemSizeSum = 0;
+                      const sizeRemDiffs = sizeColumnsForMatrixTable.map(sz => {
+                        const sewVal = Number(m?.values?.[sz]?.sew) || 0;
+                        const packVal = Number(m?.values?.[sz]?.pack) || 0;
+                        const diff = sewVal - packVal;
+                        rowRemSizeSum += diff;
+                        return diff;
+                      });
                       return (
                         <React.Fragment key={`ast-${row.id}`}>
                           {activeStageDefs.map((st, stIdx) => {
@@ -3082,24 +3166,24 @@ export default function OrdersMonitoringDashboard({
                             sizeColumnsForMatrixTable.forEach(sz => {
                               rowStageSum += Number(m?.values?.[sz]?.[st.key]) || 0;
                             });
-                            const isLastStage = stIdx === activeStageDefs.length - 1;
+                            const isLastRowInBlock = !showRemInSizeTable && stIdx === activeStageDefs.length - 1;
                             return (
                               <tr
                                 key={`ast-${row.id}-${st.key}`}
                                 className={`hover:bg-[#102048] transition-colors ${
-                                  isLastStage ? 'border-b-2 border-[#254580]' : 'border-b border-[#1a2f5d]/60'
+                                  isLastRowInBlock ? 'border-b-2 border-[#254580]' : 'border-b border-[#1a2f5d]/60'
                                 }`}
                               >
                                 {stIdx === 0 && (
                                   <>
                                     <td
-                                      rowSpan={activeStageDefs.length}
+                                      rowSpan={totalRowSpan}
                                       className="py-1.5 px-2.5 text-slate-400 align-middle"
                                     >
                                       {rIdx + 1}
                                     </td>
                                     <td
-                                      rowSpan={activeStageDefs.length}
+                                      rowSpan={totalRowSpan}
                                       onClick={() =>
                                         onChangeOrderNo(selectedOrderNo === row.orderNo ? 'all' : row.orderNo)
                                       }
@@ -3108,13 +3192,13 @@ export default function OrdersMonitoringDashboard({
                                       {row.orderNo || '—'}
                                     </td>
                                     <td
-                                      rowSpan={activeStageDefs.length}
+                                      rowSpan={totalRowSpan}
                                       className="py-1.5 px-2.5 font-sans text-slate-200 whitespace-nowrap align-middle"
                                     >
                                       {row.model || '—'}
                                     </td>
                                     <td
-                                      rowSpan={activeStageDefs.length}
+                                      rowSpan={totalRowSpan}
                                       className="py-1.5 px-2.5 font-sans text-slate-100 whitespace-nowrap align-middle"
                                     >
                                       {[row.color || (isUz ? 'Rangsiz' : 'Без цвета'), row.rost]
@@ -3139,21 +3223,47 @@ export default function OrdersMonitoringDashboard({
                                 </td>
                                 {stIdx === 0 && showBrakInSizeTable && (
                                   <td
-                                    rowSpan={activeStageDefs.length}
+                                    rowSpan={totalRowSpan}
                                     className="py-1.5 px-2.5 text-right font-black text-rose-400 bg-rose-950/20 align-middle"
                                   >
                                     {fmtDashInt(row.qtyDefect)}
                                   </td>
                                 )}
+                                {stIdx === 0 && showRemInSizeTable && (
+                                  <td
+                                    rowSpan={totalRowSpan}
+                                    className={`py-1.5 px-2.5 text-right font-black bg-amber-950/20 align-middle ${getDiffBadgeClass(rowRemWithBrak)}`}
+                                  >
+                                    {fmtSpaceInt(rowRemWithBrak)}
+                                  </td>
+                                )}
                               </tr>
                             );
                           })}
+                          {showRemInSizeTable && (
+                            <tr
+                              key={`ast-${row.id}-rem`}
+                              className="bg-[#0d1f47]/45 hover:bg-[#102048] transition-colors border-b-2 border-[#254580]"
+                            >
+                              <td className="py-1 px-2.5 font-sans whitespace-nowrap text-amber-300 font-bold">
+                                {isUz ? 'Qoldiq (Poshiv−Qadoq)' : 'Остаток (Пошив−Упак.)'}
+                              </td>
+                              {sizeRemDiffs.map((diff, sIdx) => (
+                                <td key={`asc-${row.id}-rem-${sIdx}`} className="py-1 px-2 text-right text-amber-300 font-bold">
+                                  {fmtSpaceInt(diff)}
+                                </td>
+                              ))}
+                              <td className="py-1 px-2.5 text-right font-black text-amber-300 bg-[#0d1f47]/80">
+                                {fmtSpaceInt(rowRemSizeSum)}
+                              </td>
+                            </tr>
+                          )}
                         </React.Fragment>
                       );
                     })
                   )}
                 </tbody>
-                {interactiveSizeRows.length > 0 && (
+                {interactiveSizeRows.length > 1 && (
                   <tfoot className="bg-[#122658] border-t-2 border-cyan-500/40 font-mono tabular-nums font-black text-white">
                     {STAGE_DEFS.filter(s => visibleAllStages.includes(s.key)).map((st, idx, arr) => {
                       let grandSum = 0;
@@ -3166,10 +3276,15 @@ export default function OrdersMonitoringDashboard({
                         return s;
                       });
                       const totalBrak = interactiveSizeRows.reduce((acc, r) => acc + (r.qtyDefect || 0), 0);
+                      const totalRemWithBrak = interactiveSizeRows.reduce(
+                        (acc, r) => acc + ((r.qtySewing || 0) - ((r.qtyPackaging || 0) + (r.qtyDefect || 0))),
+                        0
+                      );
+                      const tfootRowSpan = arr.length + (showRemInSizeTable ? 1 : 0);
                       return (
                         <tr key={`ft-ast-${st.key}`} className="border-b border-[#1e3a6e]">
                           {idx === 0 && (
-                            <td rowSpan={arr.length} colSpan={4} className="py-2 px-3 text-right font-sans">
+                            <td rowSpan={tfootRowSpan} colSpan={4} className="py-2 px-3 text-right font-sans">
                               {isUz ? 'JAMI (BARCHA ETAP):' : 'ИТОГО (ВСЕ ЭТАПЫ):'}
                             </td>
                           )}
@@ -3183,13 +3298,51 @@ export default function OrdersMonitoringDashboard({
                           ))}
                           <td className="py-1.5 px-2.5 text-right text-amber-300">{fmtSpaceInt(grandSum)}</td>
                           {idx === 0 && showBrakInSizeTable && (
-                            <td rowSpan={arr.length} className="py-2 px-2.5 text-right text-rose-300 align-middle">
+                            <td rowSpan={tfootRowSpan} className="py-2 px-2.5 text-right text-rose-300 align-middle">
                               {fmtSpaceInt(totalBrak)}
+                            </td>
+                          )}
+                          {idx === 0 && showRemInSizeTable && (
+                            <td rowSpan={tfootRowSpan} className="py-2 px-2.5 text-right text-amber-300 align-middle">
+                              {fmtSpaceInt(totalRemWithBrak)}
                             </td>
                           )}
                         </tr>
                       );
                     })}
+                    {showRemInSizeTable && (
+                      <tr key="ft-ast-rem" className="border-b border-[#1e3a6e] bg-[#0d1f47]/80">
+                        <td className="py-1.5 px-2.5 font-sans whitespace-nowrap text-amber-300 font-bold">
+                          {isUz ? 'Qoldiq (Poshiv−Qadoq)' : 'Остаток (Пошив−Упак.)'}
+                        </td>
+                        {(() => {
+                          let remTotal = 0;
+                          const cells = sizeColumnsForMatrixTable.map((sz, sIdx) => {
+                            const sewSum = interactiveSizeRows.reduce(
+                              (acc, r) => acc + (Number(sizeMatrices[r.id]?.values?.[sz]?.sew) || 0),
+                              0
+                            );
+                            const packSum = interactiveSizeRows.reduce(
+                              (acc, r) => acc + (Number(sizeMatrices[r.id]?.values?.[sz]?.pack) || 0),
+                              0
+                            );
+                            const diff = sewSum - packSum;
+                            remTotal += diff;
+                            return (
+                              <td key={`fts-rem-${sIdx}`} className="py-1.5 px-2 text-right text-amber-300">
+                                {fmtSpaceInt(diff)}
+                              </td>
+                            );
+                          });
+                          return (
+                            <>
+                              {cells}
+                              <td className="py-1.5 px-2.5 text-right text-amber-300">{fmtSpaceInt(remTotal)}</td>
+                            </>
+                          );
+                        })()}
+                      </tr>
+                    )}
                   </tfoot>
                 )}
               </table>
@@ -3226,11 +3379,11 @@ export default function OrdersMonitoringDashboard({
                     <th className="py-2 px-2.5 text-right">{isUz ? 'Buyurtma' : 'Заказ'}</th>
                     <th className="py-2 px-2.5 text-right">{isUz ? 'Kroy' : 'Крой'}</th>
                     <th className="py-2 px-2.5 text-right">{isUz ? 'Kroy %' : 'Крой %'}</th>
-                    <th className="py-2 px-2.5 text-right">{isUz ? 'Taqsimot' : 'Раздача'}</th>
-                    <th className="py-2 px-2.5 text-right">{isUz ? 'Tikuv' : 'Пошив'}</th>
+                    <th className="py-2 px-2.5 text-right">{isUz ? 'Razdacha' : 'Раздача'}</th>
+                    <th className="py-2 px-2.5 text-right">{isUz ? 'Poshiv' : 'Пошив'}</th>
                     <th className="py-2 px-2.5 text-right">{isUz ? 'Qadoq' : 'Упак.'}</th>
-                    <th className="py-2 px-2.5 text-right">{isUz ? 'Qoldiq (Zakaz−Qadoq)' : 'Остаток'}</th>
-                    <th className="py-2 px-2.5 text-right">{isUz ? 'Qadoq / Buyurtma' : 'Упак. / Заказ'}</th>
+                    <th className="py-2 px-2.5 text-right">{isUz ? 'Qoldiq (Poshiv−Qadoq)' : 'Остаток (Пошив−Упак.)'}</th>
+                    <th className="py-2 px-2.5 text-right">{isUz ? 'Qadoq / Poshiv' : 'Упак. / Пошив'}</th>
                   </tr>
                 </thead>
                 <tbody className="font-mono tabular-nums">
@@ -3266,7 +3419,7 @@ export default function OrdersMonitoringDashboard({
                       <td className="py-1.5 px-2.5 text-right text-slate-100">{fmtDashInt(szRow.dist)}</td>
                       <td className="py-1.5 px-2.5 text-right text-slate-100">{fmtDashInt(szRow.sew)}</td>
                       <td className="py-1.5 px-2.5 text-right text-emerald-300 font-bold">{fmtDashInt(szRow.pack)}</td>
-                      <td className="py-1.5 px-2.5 text-right text-amber-300 font-bold">{fmtDashInt(szRow.rem)}</td>
+                      <td className="py-1.5 px-2.5 text-right text-amber-300 font-bold">{fmtSpaceInt(szRow.rem)}</td>
                       <td className={`py-1.5 px-2.5 text-right font-bold ${getClosePctBg(szRow.closePct)}`}>
                         {fmtCommaPct(szRow.closePct)}
                       </td>
@@ -3399,7 +3552,7 @@ export default function OrdersMonitoringDashboard({
               <div className="text-[10px] font-black uppercase tracking-wider text-slate-300">
                 {isUz ? 'POSHIV − UPAKOVKA (1-SORT)' : 'ПОШИВ − УПАКОВКА (1-СОРТ)'}
               </div>
-              <div className={`text-2xl font-black mt-1.5 font-mono tabular-nums ${getDiffBadgeClass(kpiStats.diffSewPack1)}`}>
+              <div className={`text-2xl sm:text-3xl font-black mt-1.5 font-mono tabular-nums ${getDiffBadgeClass(kpiStats.diffSewPack1)}`}>
                 {fmtSpaceInt(kpiStats.diffSewPack1)}
               </div>
               <div className="text-[11px] text-slate-300 mt-2">
@@ -3409,7 +3562,7 @@ export default function OrdersMonitoringDashboard({
 
             <div className="bg-[#0b1838]/95 border border-[#1e3a6e] border-t-2 border-t-amber-400 rounded-lg p-3.5 shadow-lg">
               <div className="text-[10px] font-black uppercase tracking-wider text-slate-300">
-                {isUz ? 'POSHIV − (1-SORT + BRAK)' : 'ПОШИВ − (1-СОРТ + БРАК)'}
+                {isUz ? 'POSHIV − (UPAKOVKA + BRAK)' : 'ПОШИВ − (УПАКОВКА + БРАК)'}
               </div>
               <div className={`text-2xl font-black mt-1.5 font-mono tabular-nums ${getDiffBadgeClass(kpiStats.diffSewTotalPack)}`}>
                 {fmtSpaceInt(kpiStats.diffSewTotalPack)}
@@ -3427,7 +3580,8 @@ export default function OrdersMonitoringDashboard({
                 {fmtSpaceInt(kpiStats.qtyDefect)}
               </div>
               <div className="text-[11px] text-slate-300 mt-2">
-                {isUz ? '1-sort + Brak:' : '1-сорт + Брак:'} <strong className="text-white">{fmtSpaceInt(kpiStats.totalPackWithBrak)}</strong>
+                {isUz ? 'Upakovka (1-sort) + Brak:' : 'Упаковка (1-сорт) + Брак:'}{' '}
+                <strong className="text-white">{fmtSpaceInt(kpiStats.totalPackWithBrak)}</strong>
               </div>
             </div>
           </div>
@@ -3476,20 +3630,20 @@ export default function OrdersMonitoringDashboard({
             <div className="overflow-x-auto max-h-[45vh] overflow-y-auto">
               <table className="w-full border-collapse text-xs">
                 <thead className="sticky top-0 z-10 bg-[#0d1f47] text-cyan-200 border-b border-[#1e3a6e]">
-                  <tr className="text-[11px] font-bold">
+                  <tr className="text-[11px] font-bold whitespace-nowrap">
                     <th className="py-2 px-2 text-left">№</th>
                     <th className="py-2 px-2 text-left">{isUz ? 'Zakaz' : 'Заказ'}</th>
                     <th className="py-2 px-2 text-left">{isUz ? 'Model' : 'Модель'}</th>
                     <th className="py-2 px-2 text-right">{isUz ? 'Kroy' : 'Крой'}</th>
                     <th className="py-2 px-2 text-right">{isUz ? 'Razdacha' : 'Раздача'}</th>
-                    <th className="py-2 px-2 text-right bg-sky-950/50">{isUz ? 'Kroy−Razd' : 'Крой−Разд'}</th>
+                    <th className="py-2 px-2 text-right bg-sky-950/50">{isUz ? 'Kroy − Razdacha' : 'Крой − Раздача'}</th>
                     <th className="py-2 px-2 text-right">{isUz ? 'Poshiv' : 'Пошив'}</th>
-                    <th className="py-2 px-2 text-right bg-teal-950/50">{isUz ? 'Razd−Posh' : 'Разд−Пош'}</th>
-                    <th className="py-2 px-2 text-right">{isUz ? 'Upak (1-s)' : 'Уп (1-с)'}</th>
-                    <th className="py-2 px-2 text-right bg-emerald-950/50">{isUz ? 'Posh−Up(1s)' : 'Пош−Уп(1с)'}</th>
+                    <th className="py-2 px-2 text-right bg-teal-950/50">{isUz ? 'Razdacha − Poshiv' : 'Раздача − Пошив'}</th>
+                    <th className="py-2 px-2 text-right">{isUz ? 'Upakovka (1-sort)' : 'Упаковка (1-сорт)'}</th>
+                    <th className="py-2 px-2 text-right bg-emerald-950/50">{isUz ? 'Poshiv − Upakovka (1-sort)' : 'Пошив − Упаковка (1-сорт)'}</th>
                     <th className="py-2 px-2 text-right text-rose-300">{isUz ? 'Brak' : 'Брак'}</th>
-                    <th className="py-2 px-2 text-right">{isUz ? '1s+Brak' : '1с+Брак'}</th>
-                    <th className="py-2 px-2 text-right bg-amber-950/50">{isUz ? 'Posh−(1s+Br)' : 'Пош−(1с+Бр)'}</th>
+                    <th className="py-2 px-2 text-right">{isUz ? 'Upakovka (1-sort) + Brak' : 'Упаковка (1-сорт) + Брак'}</th>
+                    <th className="py-2 px-2 text-right bg-amber-950/50">{isUz ? 'Poshiv − (Upakovka + Brak)' : 'Пошив − (Упаковка + Брак)'}</th>
                     <th className="py-2 px-2 text-left">{isUz ? 'Primechaniya' : 'Примечание'}</th>
                     <th className="py-2 px-2 text-center">PDF</th>
                   </tr>
@@ -3566,22 +3720,22 @@ export default function OrdersMonitoringDashboard({
             <div className="overflow-x-auto max-h-[55vh] overflow-y-auto">
               <table className="w-full border-collapse text-xs">
                 <thead className="sticky top-0 z-10 bg-[#0d1f47] text-cyan-200 border-b border-[#1e3a6e]">
-                  <tr className="text-[11px] font-bold">
+                  <tr className="text-[11px] font-bold whitespace-nowrap">
                     <th className="py-2 px-2 text-left">№</th>
                     <th className="py-2 px-2 text-left">{isUz ? 'Zakaz' : 'Заказ'}</th>
                     <th className="py-2 px-2 text-left">{isUz ? 'Rang / Rost' : 'Цвет / Рост'}</th>
                     <th className="py-2 px-2 text-right">{isUz ? 'Kroy' : 'Крой'}</th>
                     <th className="py-2 px-2 text-right">{isUz ? 'Razdacha' : 'Раздача'}</th>
-                    <th className="py-2 px-2 text-right bg-sky-950/50">{isUz ? 'Kroy−Razd' : 'Крой−Разд'}</th>
+                    <th className="py-2 px-2 text-right bg-sky-950/50">{isUz ? 'Kroy − Razdacha' : 'Крой − Раздача'}</th>
                     <th className="py-2 px-2 text-right">{isUz ? 'Poshiv' : 'Пошив'}</th>
-                    <th className="py-2 px-2 text-right bg-teal-950/50">{isUz ? 'Razd−Posh' : 'Разд−Пош'}</th>
-                    <th className="py-2 px-2 text-right">{isUz ? 'Upak (1-s)' : 'Уп (1-с)'}</th>
-                    <th className="py-2 px-2 text-right bg-emerald-950/50">{isUz ? 'Posh−Up(1s)' : 'Пош−Уп(1с)'}</th>
+                    <th className="py-2 px-2 text-right bg-teal-950/50">{isUz ? 'Razdacha − Poshiv' : 'Раздача − Пошив'}</th>
+                    <th className="py-2 px-2 text-right">{isUz ? 'Upakovka (1-sort)' : 'Упаковка (1-сорт)'}</th>
+                    <th className="py-2 px-2 text-right bg-emerald-950/50">{isUz ? 'Poshiv − Upakovka (1-sort)' : 'Пошив − Упаковка (1-сорт)'}</th>
                     <th className="py-2 px-2 text-right text-rose-300">{isUz ? 'Brak' : 'Брак'}</th>
-                    <th className="py-2 px-2 text-right">{isUz ? '1s+Brak' : '1с+Брак'}</th>
-                    <th className="py-2 px-2 text-right bg-amber-950/50">{isUz ? 'Posh−(1s+Br)' : 'Пош−(1с+Бр)'}</th>
+                    <th className="py-2 px-2 text-right">{isUz ? 'Upakovka (1-sort) + Brak' : 'Упаковка (1-сорт) + Брак'}</th>
+                    <th className="py-2 px-2 text-right bg-amber-950/50">{isUz ? 'Poshiv − (Upakovka + Brak)' : 'Пошив − (Упаковка + Брак)'}</th>
                     <th className="py-2 px-2 text-left">{isUz ? 'Primechaniya' : 'Примечание'}</th>
-                    <th className="py-2 px-2 text-center">{isUz ? 'Rang PDF' : 'PDF Цвета'}</th>
+                    <th className="py-2 px-2 text-center">{isUz ? 'Rang PDF' : 'PDF по цвету'}</th>
                   </tr>
                 </thead>
                 <tbody className="font-mono tabular-nums">
