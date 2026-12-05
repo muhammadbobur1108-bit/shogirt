@@ -69,11 +69,13 @@ interface OrdersExcelGridProps {
   onExportSelectedToGoogleSheets?: (
     selectedRows: FactoryLedgerRow[],
     titleSuffix?: string,
-    stages?: Array<keyof SizeCellValues>
+    stages?: Array<keyof SizeCellValues>,
+    sizes?: string[]
   ) => void;
   isExportingToSheets?: boolean;
   initialSelectedStages?: Array<keyof SizeCellValues>;
   hideArchiveToggle?: boolean;
+  resetScopeKey?: string;
   modelImages: Record<string, string>;
   hasUnsavedChanges: boolean;
   lastSavedAt: string | null;
@@ -181,6 +183,7 @@ export default function OrdersExcelGrid({
   isExportingToSheets = false,
   initialSelectedStages,
   hideArchiveToggle = false,
+  resetScopeKey,
   modelImages,
   hasUnsavedChanges,
   lastSavedAt,
@@ -195,9 +198,15 @@ export default function OrdersExcelGrid({
   const isMultiStage = selectedStages.length > 1;
   const allStagesSelected = selectedStages.length === STAGE_ORDER.length;
 
-  const [activePresetId, setActivePresetId] = useState<Exclude<SizePresetId, 'custom'>>('alpha_xs_3xl');
-  const [customAddedSizes, setCustomAddedSizes] = useState<string[]>([]);
+  const [selectedPresets, setSelectedPresets] = useState<Array<Exclude<SizePresetId, 'custom'>>>([]);
+  const [manualAddedSizes, setManualAddedSizes] = useState<string[]>([]);
   const [newSizeDraft, setNewSizeDraft] = useState<string>('');
+  const customSizeInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setSelectedPresets([]);
+    setManualAddedSizes([]);
+  }, [resetScopeKey]);
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [monthFilter, setMonthFilter] = useState<string>('all');
   const [brandFilter, setBrandFilter] = useState<string>('all');
@@ -314,13 +323,9 @@ export default function OrdersExcelGrid({
     });
   }, [rows, showSavedArchive, searchTerm, monthFilter, brandFilter, starterBlankRow]);
 
-  // Combine selected preset sizes + any populated/custom sizes present in visible rows so no entered values disappear
+  // Show strictly populated sizes (>0 in visible rows) + sizes explicitly selected/added by user
   const visibleSizes = useMemo(() => {
-    const base = [...SIZE_PRESETS[activePresetId].sizes];
-    const extraSet = new Set<string>(base);
-    customAddedSizes.forEach(s => {
-      if (s.trim()) extraSet.add(s.trim());
-    });
+    const extraSet = new Set<string>();
     filteredRows.forEach(r => {
       const m = sizeMatrices[r.id];
       if (!m) return;
@@ -328,8 +333,50 @@ export default function OrdersExcelGrid({
         if (!extraSet.has(sz)) extraSet.add(sz);
       });
     });
+    manualAddedSizes.forEach(s => {
+      const clean = s.trim();
+      if (clean && !extraSet.has(clean)) extraSet.add(clean);
+    });
     return Array.from(extraSet);
-  }, [activePresetId, customAddedSizes, filteredRows, sizeMatrices]);
+  }, [manualAddedSizes, filteredRows, sizeMatrices]);
+
+  const togglePresetSizes = (pKey: Exclude<SizePresetId, 'custom'>) => {
+    const isAlready = selectedPresets.includes(pKey);
+    const nextPresets = isAlready
+      ? selectedPresets.filter(k => k !== pKey)
+      : [...selectedPresets, pKey];
+    setSelectedPresets(nextPresets);
+
+    if (isAlready) {
+      const stillInOtherPresets = new Set<string>();
+      nextPresets.forEach(k => SIZE_PRESETS[k].sizes.forEach(sz => stillInOtherPresets.add(sz)));
+      const targetSet = new Set(SIZE_PRESETS[pKey].sizes);
+      setManualAddedSizes(prev => prev.filter(sz => !targetSet.has(sz) || stillInOtherPresets.has(sz)));
+    } else {
+      setManualAddedSizes(prev => {
+        const s = new Set(prev);
+        SIZE_PRESETS[pKey].sizes.forEach(sz => s.add(sz));
+        return Array.from(s);
+      });
+    }
+  };
+
+  const handleDismissSingleSize = (sz: string) => {
+    setManualAddedSizes(prev => prev.filter(item => item !== sz));
+    setSelectedPresets(prev =>
+      prev.filter(pKey => !SIZE_PRESETS[pKey].sizes.includes(sz))
+    );
+  };
+
+  const handleClearUnusedZeroSizes = () => {
+    setSelectedPresets([]);
+    setManualAddedSizes([]);
+    onNotice(
+      isUz
+        ? "Qiymati 0 bo'lgan bo'sh razmer ustunlari yashirildi"
+        : 'Пустые столбцы размеров (0) скрыты'
+    );
+  };
 
   const editableColumns = useMemo<ExcelColumnDef[]>(() => {
     const metaCols: ExcelColumnDef[] = [
@@ -859,8 +906,8 @@ export default function OrdersExcelGrid({
   const handleAddCustomSize = () => {
     const clean = newSizeDraft.trim();
     if (!clean) return;
-    if (!visibleSizes.includes(clean)) {
-      setCustomAddedSizes(prev => [...prev, clean]);
+    if (!manualAddedSizes.includes(clean)) {
+      setManualAddedSizes(prev => [...prev, clean]);
     }
     setNewSizeDraft('');
     onNotice(
@@ -1044,6 +1091,20 @@ export default function OrdersExcelGrid({
                   onNotice(isUz ? "Eksport uchun qatorlar yo'q" : 'Нет строк для экспорта');
                   return;
                 }
+                const populatedForExport = visibleSizes.filter(sz =>
+                  rowsToExport.some(r => {
+                    const c = sizeMatrices[r.id]?.values?.[sz];
+                    return Boolean(
+                      c &&
+                        ((Number(c.order) || 0) > 0 ||
+                          (Number(c.cut) || 0) > 0 ||
+                          (Number(c.dist) || 0) > 0 ||
+                          (Number(c.sew) || 0) > 0 ||
+                          (Number(c.pack) || 0) > 0)
+                    );
+                  })
+                );
+                const exportSizes = populatedForExport.length > 0 ? populatedForExport : visibleSizes;
                 const header = [
                   '№',
                   isUz ? 'Oy' : 'Месяц',
@@ -1054,7 +1115,7 @@ export default function OrdersExcelGrid({
                   isUz ? 'Artikul' : 'Артикул',
                   isUz ? 'Rost' : 'Рост',
                   isUz ? 'Bosqich' : 'Этап',
-                  ...visibleSizes,
+                  ...exportSizes,
                   isUz ? 'JAMI' : 'ВСЕГО',
                   isUz ? 'Brak' : 'Брак',
                   isUz ? "Jo'natilgan" : 'Отгр.',
@@ -1067,7 +1128,7 @@ export default function OrdersExcelGrid({
                   const m = sizeMatrices[row.id];
                   selectedStages.forEach((st, sIdx) => {
                     const stMeta = STAGE_TABS.find(s => s.id === st) || STAGE_TABS[0];
-                    const stageTotal = visibleSizes.reduce(
+                    const stageTotal = exportSizes.reduce(
                       (sum, sz) => sum + (Number(m?.values?.[sz]?.[st]) || 0),
                       0
                     );
@@ -1081,7 +1142,7 @@ export default function OrdersExcelGrid({
                       sIdx === 0 ? row.colorCode || '' : '',
                       sIdx === 0 ? row.rost || '' : '',
                       isUz ? stMeta.labelUz : stMeta.labelRu,
-                      ...visibleSizes.map(sz => Number(m?.values?.[sz]?.[st]) || 0),
+                      ...exportSizes.map(sz => Number(m?.values?.[sz]?.[st]) || 0),
                       stageTotal,
                       sIdx === 0 ? m?.defect ?? row.qtyDefect ?? 0 : '',
                       sIdx === 0 ? row.qtyShipped ?? 0 : '',
@@ -1116,10 +1177,26 @@ export default function OrdersExcelGrid({
                   const exportRows = filteredRows.filter(
                     r => (r.orderNo || '').trim() || (r.model || '').trim() || (r.brand || '').trim() || r.qtyOrder > 0
                   );
+                  const rowsToExport = exportRows.length > 0 ? exportRows : filteredRows;
+                  const populatedForExport = visibleSizes.filter(sz =>
+                    rowsToExport.some(r => {
+                      const c = sizeMatrices[r.id]?.values?.[sz];
+                      return Boolean(
+                        c &&
+                          ((Number(c.order) || 0) > 0 ||
+                            (Number(c.cut) || 0) > 0 ||
+                            (Number(c.dist) || 0) > 0 ||
+                            (Number(c.sew) || 0) > 0 ||
+                            (Number(c.pack) || 0) > 0)
+                      );
+                    })
+                  );
+                  const exportSizes = populatedForExport.length > 0 ? populatedForExport : visibleSizes;
                   onExportSelectedToGoogleSheets(
-                    exportRows.length > 0 ? exportRows : filteredRows,
+                    rowsToExport,
                     undefined,
-                    selectedStages
+                    selectedStages,
+                    exportSizes
                   );
                 }}
                 className="px-2.5 py-1.5 bg-cyan-600 hover:bg-cyan-500 disabled:opacity-60 text-slate-950 font-black rounded-lg text-xs flex items-center gap-1 cursor-pointer whitespace-nowrap"
@@ -1150,23 +1227,51 @@ export default function OrdersExcelGrid({
             <span className="text-[10px] font-bold uppercase text-slate-400 mr-1">
               {isUz ? 'Razmerlar:' : 'Размеры:'}
             </span>
-            {(Object.keys(SIZE_PRESETS) as Exclude<SizePresetId, 'custom'>[]).map(pKey => (
+            {(Object.keys(SIZE_PRESETS) as Exclude<SizePresetId, 'custom'>[]).map(pKey => {
+              const isSelected = selectedPresets.includes(pKey);
+              return (
+                <button
+                  key={pKey}
+                  type="button"
+                  onClick={() => togglePresetSizes(pKey)}
+                  className={`px-2 py-1 rounded-md text-[11px] font-bold border cursor-pointer transition-colors whitespace-nowrap ${
+                    isSelected
+                      ? 'bg-cyan-500 text-slate-950 border-cyan-300 font-black'
+                      : 'bg-slate-950 text-slate-300 border-slate-700 hover:bg-slate-800'
+                  }`}
+                  title={
+                    isSelected
+                      ? isUz
+                        ? "Bosish — bu setkani olib tashlash"
+                        : 'Нажмите, чтобы убрать эту размерную сетку'
+                      : isUz
+                      ? "Bosish — ushbu razmerlarni qo'shish"
+                      : 'Нажмите, чтобы добавить эти размеры'
+                  }
+                >
+                  {SIZE_PRESETS[pKey].shortLabel}
+                </button>
+              );
+            })}
+
+            {(manualAddedSizes.length > 0 || selectedPresets.length > 0) && (
               <button
-                key={pKey}
                 type="button"
-                onClick={() => setActivePresetId(pKey)}
-                className={`px-2 py-1 rounded-md text-[11px] font-bold border cursor-pointer transition-colors whitespace-nowrap ${
-                  activePresetId === pKey
-                    ? 'bg-cyan-500 text-slate-950 border-cyan-300 font-black'
-                    : 'bg-slate-950 text-slate-300 border-slate-700 hover:bg-slate-800'
-                }`}
+                onClick={handleClearUnusedZeroSizes}
+                className="px-2 py-1 rounded-md text-[11px] font-bold border border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/30 cursor-pointer whitespace-nowrap"
+                title={
+                  isUz
+                    ? "Ma'lumot kiritilmagan (0) razmer ustunlarini yashirish"
+                    : 'Скрыть пустые размеры без введённых данных (0)'
+                }
               >
-                {SIZE_PRESETS[pKey].shortLabel}
+                {isUz ? 'Faqat >0' : 'Только >0'}
               </button>
-            ))}
+            )}
 
             <div className="flex items-center gap-1 pl-1.5">
               <input
+                ref={customSizeInputRef}
                 type="text"
                 value={newSizeDraft}
                 onChange={e => setNewSizeDraft(e.target.value)}
@@ -1427,6 +1532,11 @@ export default function OrdersExcelGrid({
                           •
                         </th>
                       )}
+                      {visibleSizes.length === 0 && idx === 7 && (
+                        <th className="border border-slate-700 px-1 py-0.5 text-center bg-[#0f172a] text-amber-400/80">
+                          ±
+                        </th>
+                      )}
                       <th
                         className={`border border-slate-700 px-1 py-0.5 text-center ${
                           colHighlighted ? 'bg-cyan-950 text-cyan-300' : ''
@@ -1458,23 +1568,56 @@ export default function OrdersExcelGrid({
                     {isUz ? 'Bosqich' : 'Этап'}
                   </th>
                 )}
-                {visibleSizes.map(sz => (
-                  <th
-                    key={`xl-h-${sz}`}
-                    className={`border border-slate-700 px-1.5 py-2 min-w-[58px] text-center font-black ${
-                      isMultiStage ? 'bg-slate-900 text-white' : activeStageMeta.colHdrCls
-                    }`}
-                  >
-                    <div>{sz}</div>
-                    <div className="text-[9px] font-bold opacity-80 normal-case">
-                      {isMultiStage
-                        ? `${selectedStages.length} ${isUz ? 'bosqich' : 'эт.'}`
-                        : isUz
-                        ? activeStageMeta.labelUz
-                        : activeStageMeta.labelRu}
-                    </div>
+                {visibleSizes.length === 0 ? (
+                  <th className="border border-slate-700 px-2 py-2 min-w-[118px] text-center bg-slate-950/90 text-amber-300">
+                    <button
+                      type="button"
+                      onClick={() => customSizeInputRef.current?.focus()}
+                      className="hover:text-amber-200 cursor-pointer flex flex-col items-center mx-auto"
+                    >
+                      <span>{isUz ? '+ Razmerlar' : '+ Размеры'}</span>
+                      <span className="text-[9px] font-semibold text-slate-400 normal-case">
+                        {isUz ? 'Yuqoridan tanlang' : 'Выберите выше'}
+                      </span>
+                    </button>
                   </th>
-                ))}
+                ) : (
+                  visibleSizes.map(sz => {
+                    const isUnusedZero = STAGE_ORDER.every(
+                      st => (totalsSummary.sizeTotalsByStage[st]?.[sz] || 0) === 0
+                    );
+                    return (
+                      <th
+                        key={`xl-h-${sz}`}
+                        className={`relative border border-slate-700 px-1.5 py-2 min-w-[58px] text-center font-black ${
+                          isMultiStage ? 'bg-slate-900 text-white' : activeStageMeta.colHdrCls
+                        }`}
+                      >
+                        {isUnusedZero && (
+                          <button
+                            type="button"
+                            onClick={e => {
+                              e.stopPropagation();
+                              handleDismissSingleSize(sz);
+                            }}
+                            className="absolute top-0.5 right-0.5 w-3.5 h-3.5 rounded-full bg-slate-800/90 hover:bg-rose-600 text-slate-300 hover:text-white flex items-center justify-center text-[9px] leading-none cursor-pointer"
+                            title={isUz ? `${sz} ustunini olib tashlash` : `Убрать пустой столбец ${sz}`}
+                          >
+                            ×
+                          </button>
+                        )}
+                        <div>{sz}</div>
+                        <div className="text-[9px] font-bold opacity-80 normal-case">
+                          {isMultiStage
+                            ? `${selectedStages.length} ${isUz ? 'bosqich' : 'эт.'}`
+                            : isUz
+                            ? activeStageMeta.labelUz
+                            : activeStageMeta.labelRu}
+                        </div>
+                      </th>
+                    );
+                  })
+                )}
                 <th
                   className={`border border-slate-700 px-2.5 py-2 min-w-[74px] text-center font-black ${
                     isMultiStage ? 'bg-slate-950 text-white' : activeStageMeta.totalCls
@@ -1507,7 +1650,7 @@ export default function OrdersExcelGrid({
               {filteredRows.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={editableColumns.length + (isMultiStage ? 6 : 5)}
+                    colSpan={editableColumns.length + (isMultiStage ? 6 : 5) + (visibleSizes.length === 0 ? 1 : 0)}
                     className="border border-slate-700 px-6 py-12 text-center bg-[#0b1529]"
                   >
                     <div className="max-w-md mx-auto space-y-3">
@@ -1776,25 +1919,45 @@ export default function OrdersExcelGrid({
                         </td>
                       )}
 
-                      {visibleSizes.map(sz => {
-                        const val = matrix?.values?.[sz]?.[stage] ?? 0;
-                        const cIdx = colCounter++;
-                        return renderEditableCell(
-                          cIdx,
-                          `sz:${sz}`,
-                          val > 0 ? String(val) : '',
-                          v => onUpdateSizeCell(row.id, sz, stage, v),
-                          {
-                            placeholder: '0',
-                            align: 'center',
-                            extraInputCls:
-                              stage === 'pack'
-                                ? 'font-mono tabular-nums font-black text-emerald-300 placeholder:text-slate-600'
-                                : 'font-mono tabular-nums font-bold text-white placeholder:text-slate-600',
-                            tdBgCls: stMeta.rowTintCls
-                          }
-                        );
-                      })}
+                      {visibleSizes.length === 0 ? (
+                        isFirstSubRow && (
+                          <td
+                            rowSpan={rowSpanCount > 1 ? rowSpanCount : undefined}
+                            className="border border-slate-700/80 px-2 py-1 text-center align-middle bg-slate-950/40"
+                          >
+                            <button
+                              type="button"
+                              onClick={e => {
+                                e.stopPropagation();
+                                customSizeInputRef.current?.focus();
+                              }}
+                              className="text-[11px] font-bold text-amber-300/80 hover:text-amber-200 underline decoration-dotted cursor-pointer whitespace-nowrap"
+                            >
+                              {isUz ? '+ Razmer tanlang' : '+ Выбрать размер'}
+                            </button>
+                          </td>
+                        )
+                      ) : (
+                        visibleSizes.map(sz => {
+                          const val = matrix?.values?.[sz]?.[stage] ?? 0;
+                          const cIdx = colCounter++;
+                          return renderEditableCell(
+                            cIdx,
+                            `sz:${sz}`,
+                            val > 0 ? String(val) : '',
+                            v => onUpdateSizeCell(row.id, sz, stage, v),
+                            {
+                              placeholder: '0',
+                              align: 'center',
+                              extraInputCls:
+                                stage === 'pack'
+                                  ? 'font-mono tabular-nums font-black text-emerald-300 placeholder:text-slate-600'
+                                  : 'font-mono tabular-nums font-bold text-white placeholder:text-slate-600',
+                              tdBgCls: stMeta.rowTintCls
+                            }
+                          );
+                        })
+                      )}
 
                       {/* ВСЕГО для этапа строки */}
                       <td className={`border border-slate-700/80 px-2 py-1.5 text-center font-mono tabular-nums font-black ${stMeta.totalCls}`}>
@@ -1935,11 +2098,17 @@ export default function OrdersExcelGrid({
                           {isUz ? stMeta.labelUz : stMeta.labelRu}
                         </td>
                       )}
-                      {visibleSizes.map(sz => (
-                        <td key={`xl-tot-${st}-${sz}`} className="border border-slate-700 px-1.5 py-1.5 text-center font-mono tabular-nums bg-slate-950/90 text-white">
-                          {stageSizes[sz] > 0 ? stageSizes[sz].toLocaleString() : '0'}
+                      {visibleSizes.length === 0 ? (
+                        <td className="border border-slate-700 px-1.5 py-1.5 text-center font-mono text-slate-500 bg-slate-950/90">
+                          —
                         </td>
-                      ))}
+                      ) : (
+                        visibleSizes.map(sz => (
+                          <td key={`xl-tot-${st}-${sz}`} className="border border-slate-700 px-1.5 py-1.5 text-center font-mono tabular-nums bg-slate-950/90 text-white">
+                            {stageSizes[sz] > 0 ? stageSizes[sz].toLocaleString() : '0'}
+                          </td>
+                        ))
+                      )}
                       <td className="border border-slate-700 px-2.5 py-1.5 text-center font-mono tabular-nums text-sm bg-amber-500/20 text-amber-200">
                         {stageGrand.toLocaleString()}
                       </td>

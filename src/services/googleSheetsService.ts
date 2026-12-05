@@ -11,6 +11,7 @@ import {
   STORAGE_ROWS_KEY,
   TEX_ORDERS_DRAFT_UPDATED_EVENT,
   detectSizePresetForRow,
+  getPopulatedSizes,
   loadBrandsList,
   loadOrdersAndMatrices,
   loadOrdersDraft,
@@ -2387,7 +2388,8 @@ export function buildFiveStageExcelExportMatrix(
   ledgerRows: FactoryLedgerRow[],
   matrices: Record<string, OrderSizeMatrix>,
   lang: Language = 'ru',
-  stages?: Array<'order' | 'cut' | 'dist' | 'sew' | 'pack'>
+  stages?: Array<'order' | 'cut' | 'dist' | 'sew' | 'pack'>,
+  explicitSizes?: string[]
 ): { aoa: any[][]; sizes: string[] } {
   const isUz = lang === 'uz';
   const activeStages: Array<'order' | 'cut' | 'dist' | 'sew' | 'pack'> =
@@ -2400,14 +2402,25 @@ export function buildFiveStageExcelExportMatrix(
     pack: isUz ? 'Qadoqlash' : 'Упаковка',
   };
 
-  const sizeSet = new Set<string>();
+  const populatedSet = new Set<string>();
+  const fallbackMatrixSet = new Set<string>();
   ledgerRows.forEach((r) => {
     const m = matrices[r.id];
-    if (m?.sizes) {
-      m.sizes.forEach((s) => sizeSet.add(s));
+    if (!m) return;
+    getPopulatedSizes(m).forEach((s) => populatedSet.add(s));
+    if (Array.isArray(m.sizes)) {
+      m.sizes.forEach((s) => {
+        const clean = String(s || '').trim();
+        if (clean) fallbackMatrixSet.add(clean);
+      });
     }
   });
-  const sizes = sizeSet.size > 0 ? Array.from(sizeSet) : [...SIZE_PRESETS.alpha_xs_3xl.sizes];
+  const sizes =
+    populatedSet.size > 0
+      ? Array.from(populatedSet)
+      : explicitSizes && explicitSizes.length > 0
+      ? Array.from(new Set(explicitSizes.map((s) => s.trim()).filter(Boolean)))
+      : Array.from(fallbackMatrixSet);
 
   const headers = [
     '№',
@@ -2473,6 +2486,7 @@ export async function pushErpSelectedTableToGoogleSheets(
     matrices: Record<string, OrderSizeMatrix>;
     lang: Language;
     stages?: Array<'order' | 'cut' | 'dist' | 'sew' | 'pack'>;
+    sizes?: string[];
   }
 ): Promise<{
   metadata: GoogleSpreadsheetMetadata;
@@ -2483,7 +2497,8 @@ export async function pushErpSelectedTableToGoogleSheets(
     params.ledgerRows,
     params.matrices,
     params.lang,
-    params.stages
+    params.stages,
+    params.sizes
   );
   const tabTitle = params.lang === 'uz' ? 'Zakazlar_5_Bosqich' : 'Заказы_5_Этапов';
   const metadata = await createGoogleSpreadsheet(accessToken, params.title, [tabTitle]);

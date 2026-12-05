@@ -808,7 +808,8 @@ export default function OrdersView(props: OrdersViewProps) {
     async (
       targetRows: FactoryLedgerRow[],
       titleSuffix?: string,
-      stages?: Array<keyof SizeCellValues>
+      stages?: Array<keyof SizeCellValues>,
+      explicitSizes?: string[]
     ) => {
       const cleanRows = targetRows.filter(r => !isRowEmptyDraft(r));
       if (cleanRows.length === 0) {
@@ -835,7 +836,8 @@ export default function OrdersView(props: OrdersViewProps) {
           ledgerRows: cleanRows,
           matrices: sizeMatrices,
           lang,
-          stages
+          stages,
+          sizes: explicitSizes
         });
         setExportedSheetBanner({ url: res.sheetUrl, title: sheetTitle });
         showNotice(
@@ -1648,7 +1650,7 @@ export default function OrdersView(props: OrdersViewProps) {
   const handleAddBlankRow = () => {
     setIsTableFullscreen(false);
     setActiveTabMode('size_matrix');
-    const newId = handleAddInlineExcelRow([...SIZE_PRESETS.alpha_xs_3xl.sizes]);
+    const newId = handleAddInlineExcelRow([]);
     setSelectedSizeRowId(newId);
     showNotice('Добавлена новая строка заказа в Excel-таблицу!');
   };
@@ -1848,7 +1850,7 @@ export default function OrdersView(props: OrdersViewProps) {
         return { rows: rowsArr, exists: true };
       }
       const safeSizes =
-        overrideSizes && overrideSizes.length > 0 ? overrideSizes : [...SIZE_PRESETS.alpha_xs_3xl.sizes];
+        overrideSizes && overrideSizes.length > 0 ? overrideSizes : [];
       const blankRow: FactoryLedgerRow = {
         id: rowId,
         brand: selectedBrand !== 'all' ? selectedBrand : '',
@@ -1981,8 +1983,8 @@ export default function OrdersView(props: OrdersViewProps) {
       const targetRow = ledgerRows.find(r => r.id === rowId);
       const existing = prev[rowId] || (targetRow ? buildDefaultSizeMatrixForRow(targetRow) : {
         rowId,
-        presetId: 'alpha_xs_3xl' as SizePresetId,
-        sizes: [...SIZE_PRESETS.alpha_xs_3xl.sizes],
+        presetId: 'custom' as SizePresetId,
+        sizes: [],
         values: {},
         defect: 0
       });
@@ -2063,8 +2065,8 @@ export default function OrdersView(props: OrdersViewProps) {
       const targetRow = ledgerRows.find(r => r.id === rowId);
       const existing = prev[rowId] || (targetRow ? buildDefaultSizeMatrixForRow(targetRow) : {
         rowId,
-        presetId: 'alpha_xs_3xl' as SizePresetId,
-        sizes: [...SIZE_PRESETS.alpha_xs_3xl.sizes],
+        presetId: 'custom' as SizePresetId,
+        sizes: [],
         values: {},
         defect: 0
       });
@@ -2137,17 +2139,20 @@ export default function OrdersView(props: OrdersViewProps) {
   const handleFolderAddColorToFolder = (orderNo: string, templateRow?: FactoryLedgerRow) => {
     const rowId = `ord-clr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const templateMatrix = templateRow ? sizeMatrices[templateRow.id] : undefined;
+    const templatePopulated = templateMatrix ? getPopulatedSizes(templateMatrix) : [];
     const baseSizes =
-      templateMatrix && templateMatrix.sizes.length > 0
+      templatePopulated.length > 0
+        ? templatePopulated
+        : templateMatrix && templateMatrix.sizes.length > 0
         ? [...templateMatrix.sizes]
-        : [...SIZE_PRESETS.alpha_xs_3xl.sizes];
+        : [];
     const values: Record<string, SizeCellValues> = {};
     baseSizes.forEach(sz => {
       values[sz] = { order: 0, cut: 0, dist: 0, sew: 0, pack: 0 };
     });
     const newMatrix: OrderSizeMatrix = {
       rowId,
-      presetId: templateMatrix?.presetId || 'alpha_xs_3xl',
+      presetId: templateMatrix?.presetId || 'custom',
       sizes: baseSizes,
       values,
       defect: 0
@@ -2185,7 +2190,7 @@ export default function OrdersView(props: OrdersViewProps) {
 
   const handleAddInlineExcelRow = (sizes: string[], cloneFromRow?: FactoryLedgerRow): string => {
     const rowId = `ord-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const safeSizes = sizes.length > 0 ? [...sizes] : [...SIZE_PRESETS.alpha_xs_3xl.sizes];
+    const safeSizes = sizes.length > 0 ? [...sizes] : [];
     const values: Record<string, SizeCellValues> = {};
     safeSizes.forEach(sz => {
       values[sz] = { order: 0, cut: 0, dist: 0, sew: 0, pack: 0 };
@@ -2250,7 +2255,7 @@ export default function OrdersView(props: OrdersViewProps) {
     subRowTargets?: Array<{ row: FactoryLedgerRow; stage: keyof SizeCellValues }>
   ) => {
     if (!pastedGrid || pastedGrid.length === 0) return;
-    const safeSizes = defaultSizes.length > 0 ? [...defaultSizes] : [...SIZE_PRESETS.alpha_xs_3xl.sizes];
+    const safeSizes = defaultSizes.length > 0 ? [...defaultSizes] : [];
     const nextRows = [...ledgerRows];
     const nextMatrices: Record<string, OrderSizeMatrix> = { ...sizeMatrices };
     const touchedRowIds: string[] = [];
@@ -4881,8 +4886,8 @@ export default function OrdersView(props: OrdersViewProps) {
             setSelectedSizeRowId(rowId);
             setIsModelImageModalOpen(true);
           }}
-          onExportSelectedToGoogleSheets={(selectedRows, titleSuffix, stages) =>
-            void handlePushTableToGoogleSheets(selectedRows, titleSuffix, stages)
+          onExportSelectedToGoogleSheets={(selectedRows, titleSuffix, stages, sizes) =>
+            void handlePushTableToGoogleSheets(selectedRows, titleSuffix, stages, sizes)
           }
           isExportingToSheets={isExportingToSheets}
           modelImages={modelImages}
@@ -5080,10 +5085,12 @@ export default function OrdersView(props: OrdersViewProps) {
           }}
           onExportActivePdf={handleExportSizeMatrixPdf}
           onOpenExcelPasteTab={() => setActiveTabMode('excel_paste')}
-          onExportSelectedToGoogleSheets={selectedRows =>
+          onExportSelectedToGoogleSheets={(selectedRows, _titleSuffix, stages, sizes) =>
             void handlePushTableToGoogleSheets(
               selectedRows,
-              lang === 'uz' ? 'Yangi_kiritish' : 'Ввод_данных'
+              lang === 'uz' ? 'Yangi_kiritish' : 'Ввод_данных',
+              stages,
+              sizes
             )
           }
           modelImages={modelImages}

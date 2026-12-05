@@ -556,6 +556,73 @@ describe('googleSheetsService', () => {
     expect(aoa[1]).toContain('Заказ');
     expect(aoa[5]).toContain('Упаковка');
   });
+
+  it('excludes zero-only unpopulated sizes and avoids XS-3XL fallback in buildFiveStageExcelExportMatrix', () => {
+    const rows = [
+      {
+        id: 'row-ru44',
+        brand: 'Texnoavia',
+        orderNo: 'MOS-100',
+        model: 'Jacket',
+        color: 'Синий',
+        colorCode: '',
+        rost: '170-176',
+        qtyOrder: 120,
+        qtyCut: 120,
+        qtyDistribution: 100,
+        qtySewing: 80,
+        qtyPackaging: 60,
+        qtyDefect: 0,
+        qtyTotalPack: 60,
+        difference: 40,
+        qtyShipped: 0,
+        qtyStock: 60,
+        percent: 60,
+        month: 'Январь 2027',
+        notes: '',
+      },
+    ];
+    const matrices = {
+      'row-ru44': {
+        rowId: 'row-ru44',
+        presetId: 'ru_44' as const,
+        sizes: ['XS', 'S', 'M', '44', '46', '48'],
+        values: {
+          XS: { order: 0, cut: 0, dist: 0, sew: 0, pack: 0 },
+          S: { order: 0, cut: 0, dist: 0, sew: 0, pack: 0 },
+          M: { order: 0, cut: 0, dist: 0, sew: 0, pack: 0 },
+          '44': { order: 50, cut: 50, dist: 40, sew: 30, pack: 20 },
+          '46': { order: 70, cut: 70, dist: 60, sew: 50, pack: 40 },
+          '48': { order: 0, cut: 0, dist: 0, sew: 0, pack: 0 },
+        },
+        defect: 0,
+      },
+    };
+
+    const { aoa, sizes } = buildFiveStageExcelExportMatrix(rows, matrices, 'ru');
+    expect(sizes).toEqual(['44', '46']);
+    expect(aoa[0]).toContain('44');
+    expect(aoa[0]).toContain('46');
+    expect(aoa[0]).not.toContain('XS');
+    expect(aoa[0]).not.toContain('48');
+
+    const emptyMatrixRes = buildFiveStageExcelExportMatrix(
+      rows,
+      {
+        'row-ru44': {
+          rowId: 'row-ru44',
+          presetId: 'custom',
+          sizes: [],
+          values: {},
+          defect: 0,
+        },
+      },
+      'uz'
+    );
+    expect(emptyMatrixRes.sizes).toEqual([]);
+    expect(emptyMatrixRes.aoa[0]).not.toContain('XS');
+  });
 });
+
 
 

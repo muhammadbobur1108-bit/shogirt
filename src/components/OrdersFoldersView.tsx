@@ -29,7 +29,8 @@ import {
   SIZE_PRESETS,
   COMMON_COLORS,
   ROST_OPTIONS,
-  getEffectiveDisplaySizes
+  getEffectiveDisplaySizes,
+  getPopulatedSizes
 } from '../lib/ordersSizeStore';
 import { registerCyrillicFonts } from '../lib/pdfCyrillicFonts';
 import { getBoldPdfTableStyles } from '../lib/pdfTableTheme';
@@ -70,7 +71,8 @@ interface OrdersFoldersViewProps {
   onExportSelectedToGoogleSheets?: (
     selectedRows: FactoryLedgerRow[],
     titleSuffix?: string,
-    stages?: Array<keyof SizeCellValues>
+    stages?: Array<keyof SizeCellValues>,
+    sizes?: string[]
   ) => void;
   isExportingToSheets?: boolean;
   modelImages?: Record<string, string>;
@@ -141,6 +143,7 @@ export default function OrdersFoldersView({
   const [insideColorFilter, setInsideColorFilter] = useState<string>('all');
   const [insideStageFilter, setInsideStageFilter] = useState<'all' | keyof SizeCellValues>('all');
   const [customSizeInputs, setCustomSizeInputs] = useState<Record<string, string>>({});
+  const [cardManualSizes, setCardManualSizes] = useState<Record<string, string[]>>({});
 
   const availableMonths = useMemo(() => {
     const s = new Set<string>(monthsList);
@@ -877,6 +880,7 @@ export default function OrdersFoldersView({
       {/* Mode 1: 5-Stage Ctrl+V Excel Grid inside the Folder */}
       {folderViewMode === 'excel5' ? (
         <OrdersExcelGrid
+          resetScopeKey={openedOrderNo || ''}
           rows={visibleFolderRows}
           sizeMatrices={sizeMatrices}
           monthsList={monthsList}
@@ -918,7 +922,9 @@ export default function OrdersFoldersView({
         <div className="space-y-4">
           {visibleFolderRows.map((row, idx) => {
             const mat = sizeMatrices[row.id];
-            const sizes = mat ? (mat.sizes.length > 0 ? mat.sizes : [...SIZE_PRESETS.alpha_xs_3xl.sizes]) : [...SIZE_PRESETS.alpha_xs_3xl.sizes];
+            const populatedCardSizes = getPopulatedSizes(mat);
+            const manualCardSizes = cardManualSizes[row.id] || [];
+            const sizes = Array.from(new Set([...populatedCardSizes, ...manualCardSizes]));
             const activeStages = insideStageFilter === 'all' ? STAGES : STAGES.filter(s => s.key === insideStageFilter);
 
             const diffCutDist = (row.qtyCut || 0) - (row.qtyDistribution || 0);
@@ -992,21 +998,26 @@ export default function OrdersFoldersView({
                     <div className="flex items-center gap-1">
                       <Ruler className="w-3.5 h-3.5 text-amber-400" />
                       <select
-                        value={mat?.presetId || 'custom'}
+                        value=""
                         onChange={e => {
                           const val = e.target.value;
-                          if (val !== 'custom') {
-                            onChangeSizePreset(row.id, val as Exclude<SizePresetId, 'custom'>);
+                          if (val && val !== 'custom') {
+                            const pKey = val as Exclude<SizePresetId, 'custom'>;
+                            setCardManualSizes(prev => ({
+                              ...prev,
+                              [row.id]: Array.from(new Set([...(prev[row.id] || []), ...SIZE_PRESETS[pKey].sizes]))
+                            }));
+                            onChangeSizePreset(row.id, pKey);
                           }
                         }}
                         className="px-2 py-1 bg-[#060f28] border border-[#1e3a6e] rounded-lg text-[11px] font-bold text-amber-200 focus:outline-none cursor-pointer"
                       >
+                        <option value="">{isUz ? '+ Razmer setkasi' : '+ Сетка размеров'}</option>
                         {Object.entries(SIZE_PRESETS).map(([k, p]) => (
                           <option key={k} value={k}>
                             {p.shortLabel}
                           </option>
                         ))}
-                        <option value="custom">Custom</option>
                       </select>
                     </div>
 
@@ -1044,11 +1055,29 @@ export default function OrdersFoldersView({
                         <th className="py-2 px-3 text-left font-black min-w-[125px]">
                           {isUz ? 'Bosqich' : 'Этап'}
                         </th>
-                        {sizes.map(sz => (
-                          <th key={`fh-${row.id}-${sz}`} className="py-2 px-1.5 text-center font-mono text-amber-300 min-w-[60px]">
-                            {sz}
-                          </th>
-                        ))}
+                        {sizes.map(sz => {
+                          const isUnusedSize = !populatedCardSizes.includes(sz);
+                          return (
+                            <th key={`fh-${row.id}-${sz}`} className="relative py-2 px-1.5 text-center font-mono text-amber-300 min-w-[60px]">
+                              <span>{sz}</span>
+                              {isUnusedSize && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setCardManualSizes(prev => ({
+                                      ...prev,
+                                      [row.id]: (prev[row.id] || []).filter(item => item !== sz)
+                                    }))
+                                  }
+                                  className="ml-1 inline-flex items-center justify-center w-3.5 h-3.5 rounded-full bg-slate-800 hover:bg-rose-600 text-slate-300 hover:text-white text-[9px] cursor-pointer"
+                                  title={isUz ? `${sz} olib tashlash` : `Убрать ${sz}`}
+                                >
+                                  ×
+                                </button>
+                              )}
+                            </th>
+                          );
+                        })}
                         <th className="py-2 px-2 text-center bg-[#091636] min-w-[90px]">
                           <div className="flex items-center gap-1 justify-center">
                             <input
@@ -1056,8 +1085,13 @@ export default function OrdersFoldersView({
                               value={customSizeInputs[row.id] || ''}
                               onChange={e => setCustomSizeInputs(prev => ({ ...prev, [row.id]: e.target.value }))}
                               onKeyDown={e => {
-                                if (e.key === 'Enter' && (customSizeInputs[row.id] || '').trim()) {
-                                  onAddSizeColumn(row.id, customSizeInputs[row.id].trim());
+                                const val = (customSizeInputs[row.id] || '').trim().toUpperCase();
+                                if (e.key === 'Enter' && val) {
+                                  setCardManualSizes(prev => ({
+                                    ...prev,
+                                    [row.id]: Array.from(new Set([...(prev[row.id] || []), val]))
+                                  }));
+                                  onAddSizeColumn(row.id, val);
                                   setCustomSizeInputs(prev => ({ ...prev, [row.id]: '' }));
                                 }
                               }}
@@ -1067,8 +1101,13 @@ export default function OrdersFoldersView({
                             <button
                               type="button"
                               onClick={() => {
-                                if ((customSizeInputs[row.id] || '').trim()) {
-                                  onAddSizeColumn(row.id, customSizeInputs[row.id].trim());
+                                const val = (customSizeInputs[row.id] || '').trim().toUpperCase();
+                                if (val) {
+                                  setCardManualSizes(prev => ({
+                                    ...prev,
+                                    [row.id]: Array.from(new Set([...(prev[row.id] || []), val]))
+                                  }));
+                                  onAddSizeColumn(row.id, val);
                                   setCustomSizeInputs(prev => ({ ...prev, [row.id]: '' }));
                                 }
                               }}
