@@ -4,6 +4,7 @@ import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { registerCyrillicFonts } from '../../lib/pdfCyrillicFonts';
+import { getBoldPdfTableStyles } from '../../lib/pdfTableTheme';
 import {
   AuditSettings,
   InfoReportResult,
@@ -462,14 +463,16 @@ export async function exportInfoReportToPdf(report: InfoReportResult): Promise<v
 
   doc.setFont(fontName, 'bold');
   doc.setFontSize(14);
-  doc.text(`Инфо проверка — Ombor ma'lumotlari hisoboti`, 14, 14);
+  doc.setTextColor(15, 23, 42);
+  doc.text(`Инфо проверка — Ombor ma'lumotlari hisoboti`, 8, 14);
 
-  doc.setFont(fontName, 'normal');
-  doc.setFontSize(9);
+  doc.setFont(fontName, 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(30, 41, 59);
   doc.text(
     `Zakazlar: ${report.totalOrdersCount}   |   Ombor qutilari: ${report.totalBoxesCount}   |   Xatoli qutilar: ${report.errorBoxesCount}   |   Опцияда yo'q qutilar: ${report.unlinkedBoxesCount}`,
-    14,
-    21
+    8,
+    20.5
   );
 
   const head = [
@@ -510,22 +513,19 @@ export async function exportInfoReportToPdf(report: InfoReportResult): Promise<v
     }),
   ]);
 
+  const auditTheme = getBoldPdfTableStyles(fontName, { compact: true, bodyFontSize: 7.8, headFontSize: 8.1, cellPadding: 1.4 });
   autoTable(doc, {
     startY: 25,
     head,
     body,
+    theme: 'grid',
     styles: {
-      font: fontName,
-      fontSize: 6.5,
-      cellPadding: 1.4,
+      ...auditTheme.styles,
       overflow: 'linebreak',
     },
-    headStyles: {
-      font: fontName,
-      fontStyle: 'bold',
-      fillColor: [15, 23, 42],
-      textColor: [255, 255, 255],
-    },
+    headStyles: auditTheme.headStyles,
+    alternateRowStyles: auditTheme.alternateRowStyles,
+    margin: { left: 6, right: 6 },
     didParseCell(data) {
       if (data.section === 'body' && data.column.index >= 5) {
         const text = String(data.cell.raw || '');

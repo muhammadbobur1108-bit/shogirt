@@ -46,6 +46,7 @@ import OrdersExcelGrid, { ExcelColumnDef } from './OrdersExcelGrid';
 import OrdersFoldersView from './OrdersFoldersView';
 import OrdersMonitoringDashboard from './OrdersMonitoringDashboard';
 import { registerCyrillicFonts } from '../lib/pdfCyrillicFonts';
+import { getBoldPdfTableStyles } from '../lib/pdfTableTheme';
 import {
   parseClipboardToGrid,
   parsePastedProductionGrid,
@@ -69,6 +70,7 @@ import {
   STORAGE_ROWS_KEY,
   STORAGE_MATRICES_KEY,
   STORAGE_IMAGES_KEY,
+  TEX_ORDERS_DRAFT_UPDATED_EVENT,
   detectSizePresetForRow,
   normalizePresetId,
   getPopulatedSizes,
@@ -76,14 +78,26 @@ import {
   loadBrandsList,
   recalcLedgerRowFromMatrix,
   loadOrdersAndMatrices,
+  loadOrdersDraft,
+  saveOrdersDraft,
+  clearOrdersDraft,
   ledgerRowsToAppOrders,
   notifyOrdersStoreUpdated,
   getDeletePassword
 } from '../lib/ordersSizeStore';
 import GoogleSheetsStageImport from './GoogleSheetsStageImport';
-import { TEX_SHEETS_SYNCED_EVENT } from '../services/googleSheetsService';
+import {
+  TEX_SHEETS_SYNCED_EVENT,
+  pushErpSelectedTableToGoogleSheets
+} from '../services/googleSheetsService';
+import {
+  getPreferredWorkspaceEmail,
+  getWorkspaceAccessToken,
+  googleWorkspaceSignIn
+} from '../lib/workspaceAuth';
 import { ERP_DATA_RESTORED_EVENT } from '../lib/offlineSyncQueue';
 import { captureSafetySnapshot } from '../lib/dataProtection';
+import { formatMonthLabel, parseMonthSortValue, RU_MONTH_NAMES } from '../lib/monthFormatter';
 
 export type { FactoryLedgerRow, SizePresetId, SizeCellValues, OrderSizeMatrix };
 export { DEFAULT_MONTHS, INITIAL_FACTORY_DATA };
@@ -142,53 +156,6 @@ type SummarySortKey =
   | 'shipQ'
   | 'stockQ'
   | 'status';
-
-const RU_MONTH_INDEX: Record<string, number> = {
-  январ: 1,
-  феврал: 2,
-  март: 3,
-  апрел: 4,
-  май: 5,
-  мая: 5,
-  июн: 6,
-  июл: 7,
-  август: 8,
-  сентябр: 9,
-  октябр: 10,
-  ноябр: 11,
-  декабр: 12
-};
-
-function parseMonthSortValue(raw?: string): number {
-  if (!raw) return 0;
-  const trimmed = raw.split(',')[0].trim();
-  if (!trimmed) return 0;
-  const lower = trimmed.toLowerCase();
-
-  let monthNum = 0;
-  for (const [stem, idx] of Object.entries(RU_MONTH_INDEX)) {
-    if (lower.includes(stem)) {
-      monthNum = idx;
-      break;
-    }
-  }
-  const yearMatch = trimmed.match(/\b(19|20)\d{2}\b/);
-  if (monthNum > 0) {
-    const year = yearMatch ? Number(yearMatch[0]) : 2026;
-    return year * 100 + monthNum;
-  }
-
-  const ddmmyyyy = trimmed.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})/);
-  if (ddmmyyyy) {
-    const dd = Number(ddmmyyyy[1]);
-    const mm = Number(ddmmyyyy[2]);
-    const yy = Number(ddmmyyyy[3].length === 2 ? `20${ddmmyyyy[3]}` : ddmmyyyy[3]);
-    return yy * 10000 + mm * 100 + dd;
-  }
-
-  const parsed = Date.parse(trimmed);
-  return Number.isNaN(parsed) ? 0 : parsed;
-}
 
 interface GridColDef {
   key: GridColKey;
@@ -350,21 +317,32 @@ interface OrdersViewProps {
 }
 
 export default function OrdersView(props: OrdersViewProps) {
-  const { onSyncOrdersFromLedger, selectedOrderFromDashboard, onClearSelectedOrder, lang = 'ru' } = props;
+  const { onSyncOrdersFromLedger, selectedOrderFromDashboard, onClearSelectedOrder, currentUser, lang = 'ru' } = props;
 
-  // Разделение на 3 независимых рабочих пространства:
-  // 1) Ввод данных (size_matrix, excel_paste, settings_photo5)
-  // 2) Обновление заказов по папкам (folders_update)
-  // 3) Мониторинг и анализ (строго только просмотр: table_photo1, diff_razd_upak, dashboard_photo2, summary_photo3, colors_photo4)
+  // Факат тизим Эгаси (Супер Админ / muhammadbobur) киритиш ва янгилаш бўлимларига кира олади.
+  // Барча бошқа ходимлар «Заказы» бўлимида фақат «Мониторинг и анализ»ни кўради.
+  const isSystemOwner = Boolean(
+    currentUser &&
+      (currentUser.id === 'usr-owner' ||
+        currentUser.username?.toLowerCase() === 'muhammadbobur' ||
+        currentUser.role === 'super_admin')
+  );
+
+  // Разделение на 3 независимых рабочих пространства (Мониторинг — первый и по умолчанию):
+  // 1) Мониторинг и анализ (table_photo1, diff_razd_upak, dashboard_photo2, summary_photo3, colors_photo4)
+  // 2) Ввод данных (size_matrix, excel_paste, settings_photo5) — только Владелец
+  // 3) Обновление заказов по папкам (folders_update) — только Владелец
   const [activeTabMode, setActiveTabMode] = useState<
     'size_matrix' | 'excel_paste' | 'folders_update' | 'table_photo1' | 'diff_razd_upak' | 'dashboard_photo2' | 'summary_photo3' | 'colors_photo4' | 'settings_photo5'
-  >('size_matrix');
+  >('table_photo1');
   const [lastMonitorTab, setLastMonitorTab] = useState<
     'table_photo1' | 'diff_razd_upak' | 'dashboard_photo2' | 'summary_photo3' | 'colors_photo4'
   >('table_photo1');
+  const effectiveTabMode = !isSystemOwner ? lastMonitorTab : activeTabMode;
   const isEntryWorkspace =
-    activeTabMode === 'size_matrix' || activeTabMode === 'excel_paste' || activeTabMode === 'settings_photo5';
-  const isFoldersWorkspace = activeTabMode === 'folders_update';
+    isSystemOwner &&
+    (effectiveTabMode === 'size_matrix' || effectiveTabMode === 'excel_paste' || effectiveTabMode === 'settings_photo5');
+  const isFoldersWorkspace = isSystemOwner && effectiveTabMode === 'folders_update';
   const isMonitorWorkspace = !isEntryWorkspace && !isFoldersWorkspace;
 
   // Боковая панель ввода данных + модал фото модели + передача вставленной таблицы в Excel-лист
@@ -424,15 +402,28 @@ export default function OrdersView(props: OrdersViewProps) {
     }
   }, [brandsList]);
 
-  // Единоразовая загрузка данных с автоочисткой старых демо-строк r-1..r-34
-  const initialStore = useMemo(() => loadOrdersAndMatrices(), []);
+  // Загрузка подтверждённой базы и браузерного черновика (в базу и Мониторинг попадает ТОЛЬКО после «Сохранить»)
+  const initialCommittedStore = useMemo(() => loadOrdersAndMatrices(), []);
+  const initialDraftStore = useMemo(() => loadOrdersDraft(), []);
+  const useDraftOnInit = initialDraftStore.hasDraft && initialDraftStore.dirty;
 
-  // Строки производства + матрицы размеров
-  const [ledgerRows, setLedgerRows] = useState<FactoryLedgerRow[]>(initialStore.rows);
-  const [sizeMatrices, setSizeMatrices] = useState<Record<string, OrderSizeMatrix>>(initialStore.matrices);
+  const [committedDbState, setCommittedDbState] = useState<{
+    rows: FactoryLedgerRow[];
+    matrices: Record<string, OrderSizeMatrix>;
+  }>(initialCommittedStore);
+
+  // Строки производства + матрицы размеров (живой браузерный черновик для Ввода и Папок)
+  const [ledgerRows, setLedgerRows] = useState<FactoryLedgerRow[]>(
+    useDraftOnInit ? initialDraftStore.rows : initialCommittedStore.rows
+  );
+  const [sizeMatrices, setSizeMatrices] = useState<Record<string, OrderSizeMatrix>>(
+    useDraftOnInit ? initialDraftStore.matrices : initialCommittedStore.matrices
+  );
 
   // Сессия ввода новых заказов: ранее сохранённые заказы скрыты из таблицы ввода по умолчанию, чтобы не мешать
-  const [entrySessionRowIds, setEntrySessionRowIds] = useState<string[]>([]);
+  const [entrySessionRowIds, setEntrySessionRowIds] = useState<string[]>(
+    useDraftOnInit ? initialDraftStore.sessionIds : []
+  );
   const [showSavedInExcel, setShowSavedInExcel] = useState<boolean>(false);
 
   // Все показатели этапов автоматически рассчитываются из «Размеры по заказу»
@@ -441,10 +432,19 @@ export default function OrdersView(props: OrdersViewProps) {
     [ledgerRows, sizeMatrices]
   );
 
-  // Только заполненные (не пустые черновые) строки для хранения, Мониторинга и Накладной
+  // Только заполненные (не пустые черновые) строки для Папок и последующего сохранения
   const committedLedgerRows = useMemo(
     () => derivedLedgerRows.filter(row => !isRowEmptyDraft(row)),
     [derivedLedgerRows]
+  );
+
+  // Строки, реально записанные в базу (для Мониторинга и отчётов без несохранённых правок)
+  const committedDbRows = useMemo(
+    () =>
+      committedDbState.rows
+        .map(row => recalcLedgerRowFromMatrix(row, committedDbState.matrices[row.id]))
+        .filter(row => !isRowEmptyDraft(row)),
+    [committedDbState]
   );
 
   // Строки для таблицы ввода Excel (по умолчанию — только новые строки текущей сессии)
@@ -513,7 +513,7 @@ export default function OrdersView(props: OrdersViewProps) {
     customSizesText: string;
     notes: string;
   }>({
-    month: DEFAULT_MONTHS[0],
+    month: '',
     brand: DEFAULT_BRANDS[0],
     customBrandInput: '',
     orderNo: '',
@@ -584,7 +584,9 @@ export default function OrdersView(props: OrdersViewProps) {
     }
   }, [modelImages]);
 
-  const [selectedSizeRowId, setSelectedSizeRowId] = useState<string>(() => initialStore.rows[0]?.id || '');
+  const [selectedSizeRowId, setSelectedSizeRowId] = useState<string>(
+    () => (useDraftOnInit ? initialDraftStore.rows[0]?.id : initialCommittedStore.rows[0]?.id) || ''
+  );
   const [newCustomSizeInput, setNewCustomSizeInput] = useState<string>('');
   const [bulkSizeInput, setBulkSizeInput] = useState<string>('');
   const [showCustomSizeEditor, setShowCustomSizeEditor] = useState(false);
@@ -593,42 +595,50 @@ export default function OrdersView(props: OrdersViewProps) {
   const [editingSizeColDraft, setEditingSizeColDraft] = useState<string>('');
   const [sizeMatrixActiveCell, setSizeMatrixActiveCell] = useState<{ row: number; col: number } | null>(null);
   const sizeMatrixManualCaretRef = useRef(false);
-  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState<boolean>(useDraftOnInit);
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
   const [isSheetsImportModalOpen, setIsSheetsImportModalOpen] = useState(false);
+  const [isExportingToSheets, setIsExportingToSheets] = useState(false);
+  const [exportedSheetBanner, setExportedSheetBanner] = useState<{ url: string; title: string } | null>(null);
   const isInitialMountRef = useRef(true);
   const skipNextDirtyFlagRef = useRef(false);
 
-  // Автосохранение и глобальная синхронизация в Дашборд и остальные вкладки (без пустых черновиков)
+  // Браузерное автосохранение черновика (НЕ записывается в основную базу и Мониторинг до нажатия «Сохранить»)
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_ROWS_KEY, JSON.stringify(committedLedgerRows));
-      localStorage.setItem(STORAGE_MATRICES_KEY, JSON.stringify(sizeMatrices));
-    } catch (e) {
-      console.warn('Storage save error:', e);
-    }
-    notifyOrdersStoreUpdated();
-    if (onSyncOrdersFromLedger) {
-      onSyncOrdersFromLedger(
-        ledgerRowsToAppOrders(committedLedgerRows, sizeMatrices),
-        committedLedgerRows,
-        sizeMatrices
-      );
-    }
     if (isInitialMountRef.current) {
       isInitialMountRef.current = false;
-    } else if (skipNextDirtyFlagRef.current) {
-      skipNextDirtyFlagRef.current = false;
-    } else {
-      setHasUnsavedChanges(true);
+      return;
     }
-  }, [committedLedgerRows, sizeMatrices, onSyncOrdersFromLedger]);
+    if (skipNextDirtyFlagRef.current) {
+      skipNextDirtyFlagRef.current = false;
+      return;
+    }
+    saveOrdersDraft(committedLedgerRows, sizeMatrices, entrySessionRowIds, true);
+    setHasUnsavedChanges(true);
+  }, [committedLedgerRows, sizeMatrices, entrySessionRowIds]);
 
-  // Reload orders & matrices immediately when Google Sheets Import updates the store
+  // Загрузка в браузерный черновик при импорте из Google Sheets (ожидает нажатия «Сохранить»)
   useEffect(() => {
+    const handleDraftUpdated = () => {
+      const draft = loadOrdersDraft();
+      if (!draft.hasDraft) return;
+      skipNextDirtyFlagRef.current = true;
+      setLedgerRows(draft.rows);
+      setSizeMatrices(draft.matrices);
+      const prevCommittedIds = new Set(committedDbState.rows.map(r => r.id));
+      const newIds = draft.rows.filter(r => !prevCommittedIds.has(r.id)).map(r => r.id);
+      if (newIds.length > 0) {
+        setEntrySessionRowIds(prev => Array.from(new Set([...prev, ...newIds])));
+      }
+      setBrandsList(loadBrandsList());
+      setHasUnsavedChanges(true);
+    };
+
     const handleSheetsSynced = () => {
       const store = loadOrdersAndMatrices();
       skipNextDirtyFlagRef.current = true;
+      clearOrdersDraft();
+      setCommittedDbState(store);
       setLedgerRows(store.rows);
       setSizeMatrices(store.matrices);
       setBrandsList(loadBrandsList());
@@ -656,26 +666,33 @@ export default function OrdersView(props: OrdersViewProps) {
       }
       setHasUnsavedChanges(false);
     };
+    window.addEventListener(TEX_ORDERS_DRAFT_UPDATED_EVENT, handleDraftUpdated);
     window.addEventListener(TEX_SHEETS_SYNCED_EVENT, handleSheetsSynced);
     window.addEventListener(ERP_DATA_RESTORED_EVENT, handleSheetsSynced);
     return () => {
+      window.removeEventListener(TEX_ORDERS_DRAFT_UPDATED_EVENT, handleDraftUpdated);
       window.removeEventListener(TEX_SHEETS_SYNCED_EVENT, handleSheetsSynced);
       window.removeEventListener(ERP_DATA_RESTORED_EVENT, handleSheetsSynced);
     };
-  }, []);
+  }, [committedDbState.rows]);
 
-  // Переход из Дашборда к конкретному заказу в «Размеры по заказу»
+  // Переход из Дашборда к конкретному заказу
   useEffect(() => {
     if (selectedOrderFromDashboard) {
       const exists = ledgerRows.find(r => r.id === selectedOrderFromDashboard.id);
       if (exists) {
-        setEntrySessionRowIds(prev => (prev.includes(exists.id) ? prev : [...prev, exists.id]));
         setSelectedSizeRowId(exists.id);
-        setActiveTabMode('size_matrix');
+        if (isSystemOwner) {
+          setEntrySessionRowIds(prev => (prev.includes(exists.id) ? prev : [...prev, exists.id]));
+          setActiveTabMode('size_matrix');
+        } else {
+          setSelectedOrderNo(exists.orderNo);
+          setActiveTabMode('table_photo1');
+        }
       }
       onClearSelectedOrder?.();
     }
-  }, [selectedOrderFromDashboard, ledgerRows, onClearSelectedOrder]);
+  }, [selectedOrderFromDashboard, ledgerRows, onClearSelectedOrder, isSystemOwner]);
 
   // Уведомления
   const [notification, setNotification] = useState<string | null>(null);
@@ -684,7 +701,7 @@ export default function OrdersView(props: OrdersViewProps) {
     setTimeout(() => setNotification(null), 3500);
   }, []);
 
-  // Явное сохранение заказа(ов) и всех матриц по кнопке «Сохранить» или Ctrl+S
+  // Явное сохранение заказа(ов) и всех матриц в основную базу и Мониторинг по кнопке «Сохранить» или Ctrl+S
   const handleSaveOrderChanges = useCallback(() => {
     const savedRows = derivedLedgerRows.filter(r => !isRowEmptyDraft(r));
     try {
@@ -696,6 +713,8 @@ export default function OrdersView(props: OrdersViewProps) {
     } catch (e) {
       console.warn('Manual save error:', e);
     }
+    clearOrdersDraft();
+    setCommittedDbState({ rows: savedRows, matrices: sizeMatrices });
     notifyOrdersStoreUpdated();
     if (onSyncOrdersFromLedger) {
       onSyncOrdersFromLedger(
@@ -710,6 +729,7 @@ export default function OrdersView(props: OrdersViewProps) {
       second: '2-digit'
     });
 
+    skipNextDirtyFlagRef.current = true;
     // Переносим сохранённые заказы в Мониторинг и оставляем чистый лист для новых заказов
     setLedgerRows(prev => prev.filter(r => !isRowEmptyDraft(r)));
     setEntrySessionRowIds([]);
@@ -723,8 +743,8 @@ export default function OrdersView(props: OrdersViewProps) {
     }
     showNotice(
       lang === 'uz'
-        ? "Yangi zakaz qo'shildi!"
-        : 'Новый заказ добавлен!'
+        ? `Ma'lumotlar bazaga va Monitoringga saqlandi (${timeStr})`
+        : `Данные записаны в базу и Мониторинг (${timeStr})`
     );
   }, [
     derivedLedgerRows,
@@ -750,6 +770,8 @@ export default function OrdersView(props: OrdersViewProps) {
     } catch (e) {
       console.warn('Folder save error:', e);
     }
+    clearOrdersDraft();
+    setCommittedDbState({ rows: savedRows, matrices: sizeMatrices });
     notifyOrdersStoreUpdated();
     if (onSyncOrdersFromLedger) {
       onSyncOrdersFromLedger(
@@ -767,8 +789,8 @@ export default function OrdersView(props: OrdersViewProps) {
     setLastSavedAt(timeStr);
     showNotice(
       lang === 'uz'
-        ? `Papka o'zgarishlari saqlandi va Monitoring bilan sinxronlandi (${timeStr})`
-        : `Изменения в папке сохранены и синхронизированы с Мониторингом (${timeStr})`
+        ? `Papka o'zgarishlari bazaga va Monitoringga saqlandi (${timeStr})`
+        : `Изменения в папке сохранены в базу и Мониторинг (${timeStr})`
     );
   }, [
     derivedLedgerRows,
@@ -780,6 +802,61 @@ export default function OrdersView(props: OrdersViewProps) {
     showNotice,
     lang
   ]);
+
+  // Экспорт выбранной/активной 5-этапной таблицы напрямую в Google Sheets
+  const handlePushTableToGoogleSheets = useCallback(
+    async (
+      targetRows: FactoryLedgerRow[],
+      titleSuffix?: string,
+      stages?: Array<keyof SizeCellValues>
+    ) => {
+      const cleanRows = targetRows.filter(r => !isRowEmptyDraft(r));
+      if (cleanRows.length === 0) {
+        showNotice(
+          lang === 'uz'
+            ? "Google Sheets'ga chiqarish uchun jadvalda kamida bitta zakaz bo'lishi kerak."
+            : 'Для выгрузки в Google Sheets нужна хотя бы одна заполненная строка заказа.'
+        );
+        return;
+      }
+      setIsExportingToSheets(true);
+      try {
+        let token = await getWorkspaceAccessToken();
+        if (!token) {
+          const authRes = await googleWorkspaceSignIn(getPreferredWorkspaceEmail(), {
+            scopeMode: 'core'
+          });
+          token = authRes.accessToken;
+        }
+        const dateStamp = new Date().toISOString().split('T')[0];
+        const sheetTitle = `Shogirt ERP — ${titleSuffix || (lang === 'uz' ? 'Zakazlar' : 'Заказы')} (${dateStamp})`;
+        const res = await pushErpSelectedTableToGoogleSheets(token, {
+          title: sheetTitle,
+          ledgerRows: cleanRows,
+          matrices: sizeMatrices,
+          lang,
+          stages
+        });
+        setExportedSheetBanner({ url: res.sheetUrl, title: sheetTitle });
+        showNotice(
+          lang === 'uz'
+            ? `Google Sheets'ga yuklandi (${res.rowCountWritten} qator)! Yuqoridagi havola orqali oching.`
+            : `Выгружено в Google Sheets (${res.rowCountWritten} стр.)! Откройте по ссылке сверху.`
+        );
+      } catch (err: any) {
+        console.error('Google Sheets export error:', err);
+        showNotice(
+          err?.message ||
+            (lang === 'uz'
+              ? 'Google Sheets’ga yuborishda xatolik yuz berdi.'
+              : 'Ошибка при выгрузке таблицы в Google Sheets.')
+        );
+      } finally {
+        setIsExportingToSheets(false);
+      }
+    },
+    [lang, showNotice, sizeMatrices]
+  );
 
   // Горячая клавиша Ctrl+S / Cmd+S во «Вводе данных» и «Папках заказов»
   useEffect(() => {
@@ -849,9 +926,10 @@ export default function OrdersView(props: OrdersViewProps) {
     return { cutPct, defectPct, stockPct, closePct, diffPure, diffPurePct };
   }, []);
 
-  // Фильтрация + сортировка (без пустых черновых строк)
+  // Фильтрация + сортировка (без пустых черновых строк; в Мониторинге строго подтверждённые в базе строки)
+  const monitoringSourceRows = isMonitorWorkspace ? committedDbRows : committedLedgerRows;
   const filteredRows = useMemo(() => {
-    const base = committedLedgerRows.filter(row => {
+    const base = monitoringSourceRows.filter(row => {
       const q = searchFilter.toLowerCase().trim();
       const matchesSearch =
         !q ||
@@ -863,7 +941,7 @@ export default function OrdersView(props: OrdersViewProps) {
         (row.notes || '').toLowerCase().includes(q) ||
         (row.month || '').toLowerCase().includes(q);
 
-      const matchesMonth = selectedMonth === 'all' || (row.month || DEFAULT_MONTHS[0]) === selectedMonth;
+      const matchesMonth = selectedMonth === 'all' || (row.month || '') === selectedMonth;
       const matchesBrand = selectedBrand === 'all' || (row.brand || '') === selectedBrand;
       const matchesOrderNo = selectedOrderNo === 'all' || row.orderNo === selectedOrderNo;
       const matchesModel = selectedModel === 'all' || row.model === selectedModel;
@@ -879,8 +957,8 @@ export default function OrdersView(props: OrdersViewProps) {
 
     return [...base].sort((a, b) => {
       if (k === 'month') {
-        const av = parseMonthSortValue(a.month || DEFAULT_MONTHS[0]);
-        const bv = parseMonthSortValue(b.month || DEFAULT_MONTHS[0]);
+        const av = parseMonthSortValue(a.month || '');
+        const bv = parseMonthSortValue(b.month || '');
         if (av !== bv) return (av - bv) * dir;
         return String(a.month || '').localeCompare(String(b.month || ''), 'ru') * dir;
       }
@@ -916,7 +994,7 @@ export default function OrdersView(props: OrdersViewProps) {
       }
       return String(valA || '').localeCompare(String(valB || ''), 'ru') * dir;
     });
-  }, [derivedLedgerRows, searchFilter, selectedMonth, selectedBrand, selectedOrderNo, selectedModel, selectedColor, sortConfig]);
+  }, [monitoringSourceRows, searchFilter, selectedMonth, selectedBrand, selectedOrderNo, selectedModel, selectedColor, sortConfig]);
 
   const sortedSummaryOrders = useMemo(() => {
     const groups = uniqueOrderNos
@@ -1320,8 +1398,8 @@ export default function OrdersView(props: OrdersViewProps) {
 
     return [...list].sort((a, b) => {
       if (k === 'month') {
-        const av = parseMonthSortValue(a.month || DEFAULT_MONTHS[0]);
-        const bv = parseMonthSortValue(b.month || DEFAULT_MONTHS[0]);
+        const av = parseMonthSortValue(a.month || '');
+        const bv = parseMonthSortValue(b.month || '');
         if (av !== bv) return (av - bv) * dir;
         return String(a.month || '').localeCompare(String(b.month || ''), 'ru') * dir;
       }
@@ -1546,13 +1624,20 @@ export default function OrdersView(props: OrdersViewProps) {
     return label;
   };
 
+  const ensureMonthInList = useCallback((label: string) => {
+    const clean = label.trim();
+    if (!clean) return;
+    const isRecognizedMonth = RU_MONTH_NAMES.some(m => clean.startsWith(m));
+    if (!isRecognizedMonth) return;
+    setMonthsList(prev => (prev.includes(clean) ? prev : [...prev, clean]));
+  }, []);
+
   // Добавить новый месяц
   const handleCreateNewMonth = () => {
-    const label = customMonthInput.trim() || `${newMonthName} ${newMonthYear}`;
+    const rawLabel = customMonthInput.trim() || `${newMonthName} ${newMonthYear}`;
+    const label = formatMonthLabel(rawLabel);
     if (!label) return;
-    if (!monthsList.includes(label)) {
-      setMonthsList(prev => [...prev, label]);
-    }
+    setMonthsList(prev => (prev.includes(label) ? prev : [...prev, label]));
     setSelectedMonth(label);
     setCustomMonthInput('');
     setIsAddMonthOpen(false);
@@ -1637,7 +1722,7 @@ export default function OrdersView(props: OrdersViewProps) {
         qtyShipped: 0,
         qtyStock: 0,
         percent: 0,
-        month: newOrderForm.month || DEFAULT_MONTHS[0],
+        month: newOrderForm.month ? formatMonthLabel(newOrderForm.month) : '',
         notes: newOrderForm.notes.trim()
       });
     });
@@ -1702,7 +1787,7 @@ export default function OrdersView(props: OrdersViewProps) {
         qtyShipped: 0,
         qtyStock: 0,
         percent: 0,
-        month: activeSizeRow.month || DEFAULT_MONTHS[0],
+        month: activeSizeRow.month || '',
         notes: activeSizeRow.notes || ''
       });
     });
@@ -1731,12 +1816,21 @@ export default function OrdersView(props: OrdersViewProps) {
     rawVal: string
   ) => {
     if (!activeSizeRow) return;
+    const resolvedMonth =
+      field === 'month'
+        ? (rawVal.trim() ? formatMonthLabel(rawVal) : '')
+        : rawVal;
+    if (field === 'month' && resolvedMonth) {
+      ensureMonthInList(resolvedMonth);
+    }
     setLedgerRows(prev =>
       prev.map(r => {
         if (r.id !== activeSizeRow.id) return r;
         const val =
           field === 'qtyShipped'
             ? Math.max(0, parseInt(rawVal.replace(/[^\d]/g, ''), 10) || 0)
+            : field === 'month'
+            ? resolvedMonth
             : rawVal;
         return recalcLedgerRowFromMatrix({ ...r, [field]: val }, sizeMatrices[r.id]);
       })
@@ -1774,7 +1868,7 @@ export default function OrdersView(props: OrdersViewProps) {
         qtyShipped: 0,
         qtyStock: 0,
         percent: 0,
-        month: selectedMonth !== 'all' ? selectedMonth : monthsList[0] || DEFAULT_MONTHS[0],
+        month: selectedMonth !== 'all' ? selectedMonth : '',
         notes: ''
       };
       const values: Record<string, SizeCellValues> = {};
@@ -1820,6 +1914,13 @@ export default function OrdersView(props: OrdersViewProps) {
     field: 'brand' | 'orderNo' | 'model' | 'color' | 'colorCode' | 'rost' | 'month' | 'notes' | 'qtyShipped',
     rawVal: string
   ) => {
+    const resolvedMonth =
+      field === 'month'
+        ? (rawVal.trim() ? formatMonthLabel(rawVal) : '')
+        : rawVal;
+    if (field === 'month' && resolvedMonth) {
+      ensureMonthInList(resolvedMonth);
+    }
     registerEntrySessionIds([rowId]);
     setLedgerRows(prev => {
       const { rows } = ensureRowMaterialized(prev, rowId);
@@ -1828,6 +1929,8 @@ export default function OrdersView(props: OrdersViewProps) {
         const val =
           field === 'qtyShipped'
             ? Math.max(0, parseInt(rawVal.replace(/[^\d]/g, ''), 10) || 0)
+            : field === 'month'
+            ? resolvedMonth
             : rawVal;
         return recalcLedgerRowFromMatrix({ ...r, [field]: val }, sizeMatrices[r.id]);
       });
@@ -1899,12 +2002,21 @@ export default function OrdersView(props: OrdersViewProps) {
     field: 'brand' | 'orderNo' | 'model' | 'color' | 'colorCode' | 'rost' | 'month' | 'notes' | 'qtyShipped',
     rawVal: string
   ) => {
+    const resolvedMonth =
+      field === 'month'
+        ? (rawVal.trim() ? formatMonthLabel(rawVal) : '')
+        : rawVal;
+    if (field === 'month' && resolvedMonth) {
+      ensureMonthInList(resolvedMonth);
+    }
     setLedgerRows(prev =>
       prev.map(r => {
         if (r.id !== rowId) return r;
         const val =
           field === 'qtyShipped'
             ? Math.max(0, parseInt(rawVal.replace(/[^\d]/g, ''), 10) || 0)
+            : field === 'month'
+            ? resolvedMonth
             : rawVal;
         return recalcLedgerRowFromMatrix({ ...r, [field]: val }, sizeMatrices[r.id]);
       })
@@ -2059,7 +2171,7 @@ export default function OrdersView(props: OrdersViewProps) {
       qtyShipped: 0,
       qtyStock: 0,
       percent: 0,
-      month: templateRow?.month || monthsList[0] || DEFAULT_MONTHS[0],
+      month: templateRow?.month || '',
       notes: ''
     };
     setSizeMatrices(prev => ({ ...prev, [rowId]: newMatrix }));
@@ -2106,7 +2218,7 @@ export default function OrdersView(props: OrdersViewProps) {
       qtyShipped: 0,
       qtyStock: 0,
       percent: 0,
-      month: cloneFromRow?.month || (selectedMonth !== 'all' ? selectedMonth : monthsList[0] || DEFAULT_MONTHS[0]),
+      month: cloneFromRow?.month || (selectedMonth !== 'all' ? selectedMonth : ''),
       notes: ''
     };
 
@@ -2185,7 +2297,7 @@ export default function OrdersView(props: OrdersViewProps) {
           qtyShipped: 0,
           qtyStock: 0,
           percent: 0,
-          month: selectedMonth !== 'all' ? selectedMonth : (monthsList[0] || DEFAULT_MONTHS[0]),
+          month: selectedMonth !== 'all' ? selectedMonth : '',
           notes: ''
         });
         rowIndex = nextRows.length - 1;
@@ -2207,7 +2319,13 @@ export default function OrdersView(props: OrdersViewProps) {
 
         if (colDef.kind === 'meta') {
           const metaField = colDef.key as 'month' | 'brand' | 'orderNo' | 'model' | 'color' | 'colorCode' | 'rost';
-          rowDraft = { ...rowDraft, [metaField]: cleanVal };
+          if (metaField === 'month') {
+            const formattedMonth = cleanVal ? formatMonthLabel(cleanVal) : '';
+            ensureMonthInList(formattedMonth);
+            rowDraft = { ...rowDraft, month: formattedMonth };
+          } else {
+            rowDraft = { ...rowDraft, [metaField]: cleanVal };
+          }
         } else if (colDef.kind === 'size' && colDef.sizeName) {
           const sz = colDef.sizeName;
           if (!nextSizes.includes(sz)) nextSizes.push(sz);
@@ -2252,15 +2370,26 @@ export default function OrdersView(props: OrdersViewProps) {
 
     if (isClearAllConfirmOpen) {
       void captureSafetySnapshot('pre_reset', "Zakazlar jadvalini 0 dan tozalashdan oldin");
+      try {
+        localStorage.setItem(STORAGE_ROWS_KEY, JSON.stringify([]));
+        localStorage.setItem(STORAGE_MATRICES_KEY, JSON.stringify({}));
+      } catch {
+        // ignore storage error
+      }
+      clearOrdersDraft();
+      setCommittedDbState({ rows: [], matrices: {} });
       setLedgerRows([]);
       setSizeMatrices({});
       setEntrySessionRowIds([]);
       setShowSavedInExcel(false);
       setSelectedSizeRowId('');
+      setHasUnsavedChanges(false);
       setIsClearAllConfirmOpen(false);
       setFolderToDelete(null);
       setDeletePassword('');
       setDeletePasswordError('');
+      notifyOrdersStoreUpdated();
+      onSyncOrdersFromLedger?.([], [], {});
       showNotice(lang === 'uz' ? "Avto-zaxira saqlandi va zakazlar tozalandi!" : 'Авто-бэкап сохранён, заказы очищены!');
       return;
     }
@@ -2270,24 +2399,30 @@ export default function OrdersView(props: OrdersViewProps) {
       const deletedIds = new Set<string>(
         ledgerRows.filter(r => (r.orderNo || '').trim() === targetOrd).map(r => r.id)
       );
-      setLedgerRows(prev => {
-        const next = prev.filter(r => !deletedIds.has(r.id));
-        if (deletedIds.has(selectedSizeRowId)) {
-          setSelectedSizeRowId(next[0]?.id || '');
-        }
-        return next;
+      const nextRowsAfterDel = ledgerRows.filter(r => !deletedIds.has(r.id));
+      const nextMatAfterDel = { ...sizeMatrices };
+      deletedIds.forEach(id => {
+        delete nextMatAfterDel[id];
       });
+      const committedRemaining = nextRowsAfterDel.filter(r => !isRowEmptyDraft(r));
+      try {
+        localStorage.setItem(STORAGE_ROWS_KEY, JSON.stringify(committedRemaining));
+        localStorage.setItem(STORAGE_MATRICES_KEY, JSON.stringify(nextMatAfterDel));
+      } catch {
+        // ignore storage error
+      }
+      setCommittedDbState({ rows: committedRemaining, matrices: nextMatAfterDel });
+      setLedgerRows(nextRowsAfterDel);
+      if (deletedIds.has(selectedSizeRowId)) {
+        setSelectedSizeRowId(nextRowsAfterDel[0]?.id || '');
+      }
       setEntrySessionRowIds(prev => prev.filter(id => !deletedIds.has(id)));
-      setSizeMatrices(prev => {
-        const next = { ...prev };
-        deletedIds.forEach(id => {
-          delete next[id];
-        });
-        return next;
-      });
+      setSizeMatrices(nextMatAfterDel);
       setFolderToDelete(null);
       setDeletePassword('');
       setDeletePasswordError('');
+      notifyOrdersStoreUpdated();
+      onSyncOrdersFromLedger?.(ledgerRowsToAppOrders(committedRemaining, nextMatAfterDel), committedRemaining, nextMatAfterDel);
       showNotice(
         lang === 'uz'
           ? `«${targetOrd}» zakazi va barcha ranglari o'chirildi!`
@@ -2298,22 +2433,28 @@ export default function OrdersView(props: OrdersViewProps) {
 
     if (!rowToDelete) return;
     const deletedId = rowToDelete.id;
-    setLedgerRows(prev => {
-      const next = prev.filter(r => r.id !== deletedId);
-      if (selectedSizeRowId === deletedId) {
-        setSelectedSizeRowId(next[0]?.id || '');
-      }
-      return next;
-    });
+    const nextRowsSingle = ledgerRows.filter(r => r.id !== deletedId);
+    const nextMatSingle = { ...sizeMatrices };
+    delete nextMatSingle[deletedId];
+    const committedSingle = nextRowsSingle.filter(r => !isRowEmptyDraft(r));
+    try {
+      localStorage.setItem(STORAGE_ROWS_KEY, JSON.stringify(committedSingle));
+      localStorage.setItem(STORAGE_MATRICES_KEY, JSON.stringify(nextMatSingle));
+    } catch {
+      // ignore storage error
+    }
+    setCommittedDbState({ rows: committedSingle, matrices: nextMatSingle });
+    setLedgerRows(nextRowsSingle);
+    if (selectedSizeRowId === deletedId) {
+      setSelectedSizeRowId(nextRowsSingle[0]?.id || '');
+    }
     setEntrySessionRowIds(prev => prev.filter(id => id !== deletedId));
-    setSizeMatrices(prev => {
-      const next = { ...prev };
-      delete next[deletedId];
-      return next;
-    });
+    setSizeMatrices(nextMatSingle);
     setRowToDelete(null);
     setDeletePassword('');
     setDeletePasswordError('');
+    notifyOrdersStoreUpdated();
+    onSyncOrdersFromLedger?.(ledgerRowsToAppOrders(committedSingle, nextMatSingle), committedSingle, nextMatSingle);
     showNotice(lang === 'uz' ? "Qator muvaffaqiyatli o'chirildi!" : 'Строка заказа успешно удалена!');
   };
 
@@ -2434,7 +2575,7 @@ export default function OrdersView(props: OrdersViewProps) {
           const effectiveTotal = rowSum > 0 ? rowSum : st.scalarFallback;
 
           matrixSheetAoa.push([
-            stIdx === 0 ? r.month || DEFAULT_MONTHS[0] : '',
+            stIdx === 0 ? r.month || '' : '',
             stIdx === 0 ? r.brand || '' : '',
             stIdx === 0 ? r.orderNo : '',
             stIdx === 0 ? r.model : '',
@@ -2506,7 +2647,7 @@ export default function OrdersView(props: OrdersViewProps) {
       const m = getRowMetrics(r);
       const baseLeft = [
         idx + 1,
-        r.month || DEFAULT_MONTHS[0],
+        r.month || '',
         r.brand || '',
         r.orderNo,
         r.model,
@@ -2937,7 +3078,7 @@ export default function OrdersView(props: OrdersViewProps) {
       const stageLabel = REPORT_STAGE_LABELS[reportSizeStage];
 
       doc.setFont(fontName, 'bold');
-      doc.setFontSize(13);
+      doc.setFontSize(14);
       doc.setTextColor(15, 23, 42);
       const reportTitle =
         activeTabMode === 'summary_photo3'
@@ -2945,16 +3086,16 @@ export default function OrdersView(props: OrdersViewProps) {
           : activeTabMode === 'colors_photo4'
           ? 'ОТЧЕТ ПО ЦВЕТАМ И РОСТАМ — CHUST TEXTILE'
           : 'ОТЧЕТ ПО ЗАКАЗАМ И ПРОИЗВОДСТВУ — CHUST TEXTILE';
-      doc.text(reportTitle, 12, 14);
+      doc.text(reportTitle, 8, 14);
 
-      doc.setFont(fontName, 'normal');
-      doc.setFontSize(8.5);
-      doc.setTextColor(71, 85, 105);
+      doc.setFont(fontName, 'bold');
+      doc.setFontSize(9.5);
+      doc.setTextColor(30, 41, 59);
       const periodLabel = selectedMonth === 'all' ? 'Все месяцы' : selectedMonth;
       doc.text(
         `Отчетный месяц: ${periodLabel}   |   Дата: ${new Date().toLocaleDateString('ru-RU')}   |   Заказов: ${totals.distinctOrdersCount}   |   Крой%: ${totals.cutRatePercent}%   |   Закрытие: ${totals.overallPercent}%${totals.defectQty > 0 ? `   |   Брак: ${totals.defectRatePercent}%` : ''}${nonZeroPdfSizes.length > 0 ? `   |   Этапы: ${stageLabel}` : ''}`,
-        12,
-        20
+        8,
+        20.5
       );
 
       const hasBrand = filteredRows.some(r => Boolean(r.brand?.trim()));
@@ -3160,32 +3301,24 @@ export default function OrdersView(props: OrdersViewProps) {
         }
       }
 
+      const pdfTheme = getBoldPdfTableStyles(fontName, {
+        compact: true,
+        bodyFontSize: hasPdfSizes ? 7.6 : 8.2,
+        headFontSize: hasPdfSizes ? 8.0 : 8.6,
+        cellPadding: hasPdfSizes ? 1.3 : 1.6,
+        headBg: [15, 23, 42]
+      });
       autoTable(doc, {
         startY: 24,
         head,
         body,
         foot,
         theme: 'grid',
-        styles: {
-          font: fontName,
-          fontSize: hasPdfSizes ? 5.6 : 6.4,
-          cellPadding: 1.0,
-          textColor: [15, 23, 42],
-          lineColor: [203, 213, 225],
-          lineWidth: 0.2
-        },
-        headStyles: {
-          fillColor: [254, 240, 138],
-          textColor: [15, 23, 42],
-          fontStyle: 'bold',
-          halign: 'center'
-        },
-        footStyles: {
-          fillColor: [254, 240, 138],
-          textColor: [15, 23, 42],
-          fontStyle: 'bold'
-        },
-        margin: { left: 8, right: 8 }
+        styles: pdfTheme.styles,
+        headStyles: pdfTheme.headStyles,
+        alternateRowStyles: pdfTheme.alternateRowStyles,
+        footStyles: pdfTheme.footStyles,
+        margin: { left: 6, right: 6 }
       });
 
       doc.save(`Заказы_Отчет_${new Date().toISOString().split('T')[0]}.pdf`);
@@ -3243,13 +3376,13 @@ export default function OrdersView(props: OrdersViewProps) {
         const vClosePct = vTotals.order > 0 ? (vTotals.pack / vTotals.order) * 100 : 0;
 
         doc.setFont(fontName, 'bold');
-        doc.setFontSize(13);
+        doc.setFontSize(14);
         doc.setTextColor(15, 23, 42);
-        doc.text(`ДЕТАЛИЗАЦИЯ ЭТАПОВ ПО РАЗМЕРАМ — ${variantRow.orderNo}`, 12, 14);
+        doc.text(`ДЕТАЛИЗАЦИЯ ЭТАПОВ ПО РАЗМЕРАМ — ${variantRow.orderNo}`, 10, 14);
 
-        doc.setFont(fontName, 'normal');
-        doc.setFontSize(9);
-        doc.setTextColor(71, 85, 105);
+        doc.setFont(fontName, 'bold');
+        doc.setFontSize(9.5);
+        doc.setTextColor(30, 41, 59);
         const metaParts = [
           variantRow.brand ? `Бренд: ${variantRow.brand}` : '',
           `Модель: ${variantRow.model}`,
@@ -3258,7 +3391,7 @@ export default function OrdersView(props: OrdersViewProps) {
           variantRow.month ? `Месяц: ${variantRow.month}` : '',
           `Дата: ${new Date().toLocaleDateString('ru-RU')}`
         ].filter(Boolean);
-        doc.text(metaParts.join('   |   '), 12, 20.5);
+        doc.text(metaParts.join('   |   '), 10, 20.5);
 
         const head = [['Этап', ...effectiveSizes, 'ВСЕГО']];
         const body = [
@@ -3293,32 +3426,21 @@ export default function OrdersView(props: OrdersViewProps) {
           ]
         ];
 
+        const detailTheme = getBoldPdfTableStyles(fontName, { halign: 'center', bodyFontSize: 9.5, headFontSize: 9.8, cellPadding: 2.0 });
         autoTable(doc, {
           startY: 24,
           head,
           body,
           theme: 'grid',
-          styles: {
-            font: fontName,
-            fontSize: 8.5,
-            cellPadding: 1.8,
-            halign: 'center',
-            textColor: [15, 23, 42],
-            lineColor: [203, 213, 225],
-            lineWidth: 0.25
-          },
-          headStyles: {
-            fillColor: [248, 203, 173],
-            textColor: [15, 23, 42],
-            fontStyle: 'bold'
-          },
+          styles: detailTheme.styles,
+          headStyles: detailTheme.headStyles,
           columnStyles: {
-            0: { halign: 'left', fontStyle: 'bold', cellWidth: 26 }
+            0: { halign: 'left', fontStyle: 'bold', cellWidth: 28 }
           },
           didParseCell: hookData => {
             if (hookData.section === 'body') {
               if (hookData.row.index === 2) {
-                hookData.cell.styles.fillColor = [240, 249, 255];
+                hookData.cell.styles.fillColor = [224, 242, 254];
                 hookData.cell.styles.textColor = [12, 74, 110];
               } else if (hookData.row.index === 5) {
                 hookData.cell.styles.fillColor = [254, 240, 138];
@@ -3330,7 +3452,7 @@ export default function OrdersView(props: OrdersViewProps) {
               }
             }
           },
-          margin: { left: 12, right: 12 }
+          margin: { left: 10, right: 10 }
         });
 
         const tableFinalY = ((doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? 96) + 8;
@@ -3395,14 +3517,14 @@ export default function OrdersView(props: OrdersViewProps) {
         doc.rect(noteBoxX + 0.3, tableFinalY + 0.3, noteBoxW - 0.6, 8, 'F');
 
         doc.setFont(fontName, 'bold');
-        doc.setFontSize(9);
+        doc.setFontSize(10);
         doc.setTextColor(15, 23, 42);
         doc.text('ПРИМЕЧАНИЕ', noteBoxX + 4, tableFinalY + 5.7);
 
         const noteBodyText = variantRow.notes?.trim() || 'Примечание не указано';
-        doc.setFont(fontName, variantRow.notes?.trim() ? 'normal' : 'italic');
-        doc.setFontSize(9);
-        doc.setTextColor(variantRow.notes?.trim() ? 15 : 100, variantRow.notes?.trim() ? 23 : 116, variantRow.notes?.trim() ? 42 : 139);
+        doc.setFont(fontName, 'bold');
+        doc.setFontSize(9.5);
+        doc.setTextColor(15, 23, 42);
         const noteLines = doc.splitTextToSize(noteBodyText, noteBoxW - 8);
         doc.text(noteLines, noteBoxX + 4, tableFinalY + 14);
       });
@@ -4259,7 +4381,7 @@ export default function OrdersView(props: OrdersViewProps) {
         `${activeSizeTotals.pct.toFixed(1).replace('.', ',')}%`
       ]
     ].map((arr, i) => [
-      i === 0 ? (activeSizeRow.month || DEFAULT_MONTHS[0]) : '',
+      i === 0 ? (activeSizeRow.month || '') : '',
       i === 0 ? (activeSizeRow.brand || '') : '',
       i === 0 ? activeSizeRow.orderNo : '',
       i === 0 ? activeSizeRow.model : '',
@@ -4325,21 +4447,21 @@ export default function OrdersView(props: OrdersViewProps) {
       const fontName = await registerCyrillicFonts(doc);
 
       doc.setFont(fontName, 'bold');
-      doc.setFontSize(13);
+      doc.setFontSize(14);
       doc.setTextColor(15, 23, 42);
       doc.text(
         `РАЗМЕРЫ ПО ЗАКАЗУ: ${activeSizeRow.orderNo} — ${activeSizeRow.model} (${activeSizeRow.color}${activeSizeRow.rost ? ', рост ' + activeSizeRow.rost : ''})`,
-        12,
+        10,
         14
       );
 
-      doc.setFont(fontName, 'normal');
-      doc.setFontSize(9);
-      doc.setTextColor(71, 85, 105);
+      doc.setFont(fontName, 'bold');
+      doc.setFontSize(9.5);
+      doc.setTextColor(30, 41, 59);
       doc.text(
         `Бренд: ${activeSizeRow.brand || '—'}   |   Месяц: ${activeSizeRow.month || '—'}   |   Крой %: ${activeSizeTotals.cutPct.toFixed(1)}%   |   Дата: ${new Date().toLocaleDateString('ru-RU')}`,
-        12,
-        20
+        10,
+        20.5
       );
 
       const sizes = reportMatrixSizes;
@@ -4378,12 +4500,12 @@ export default function OrdersView(props: OrdersViewProps) {
         ['Раздача', ...sizes.map(sz => (activeSizeMatrix.values[sz]?.dist ? String(activeSizeMatrix.values[sz].dist) : '')), String(activeSizeTotals.dist)],
         ['Пошив', ...sizes.map(sz => (activeSizeMatrix.values[sz]?.sew ? String(activeSizeMatrix.values[sz].sew) : '')), String(activeSizeTotals.sew)],
         [
-          { content: 'Упаковка', styles: { fillColor: [255, 255, 0], fontStyle: 'bold' } },
+          { content: 'Упаковка', styles: { fillColor: [254, 240, 138], fontStyle: 'bold' } },
           ...sizes.map(sz => ({
             content: activeSizeMatrix.values[sz]?.pack ? String(activeSizeMatrix.values[sz].pack) : '',
-            styles: { fillColor: [255, 255, 0], fontStyle: 'bold' }
+            styles: { fillColor: [254, 240, 138], fontStyle: 'bold' }
           })),
-          { content: String(activeSizeTotals.pack), styles: { fillColor: [255, 255, 0], fontStyle: 'bold' } }
+          { content: String(activeSizeTotals.pack), styles: { fillColor: [254, 240, 138], fontStyle: 'bold' } }
         ],
         [
           'Остаток',
@@ -4410,25 +4532,15 @@ export default function OrdersView(props: OrdersViewProps) {
         ]
       ];
 
+      const sizeTheme = getBoldPdfTableStyles(fontName, { halign: 'center', bodyFontSize: 9.2, headFontSize: 9.5, cellPadding: 2.0 });
       autoTable(doc, {
         startY: 25,
         head,
         body: stageRows as any,
         theme: 'grid',
-        styles: {
-          font: fontName,
-          fontSize: 8.2,
-          halign: 'center',
-          textColor: [15, 23, 42],
-          lineColor: [51, 65, 85],
-          lineWidth: 0.25
-        },
-        headStyles: {
-          fillColor: [248, 203, 173],
-          textColor: [15, 23, 42],
-          fontStyle: 'bold'
-        },
-        margin: { left: 10, right: 10 }
+        styles: sizeTheme.styles,
+        headStyles: sizeTheme.headStyles,
+        margin: { left: 8, right: 8 }
       });
 
       const finalY = (doc as any).lastAutoTable?.finalY || 105;
@@ -4447,20 +4559,9 @@ export default function OrdersView(props: OrdersViewProps) {
           `${activeSizeTotals.diffDistPackPct.toFixed(1)}%`
         ]],
         theme: 'grid',
-        styles: {
-          font: fontName,
-          fontSize: 8.8,
-          halign: 'center',
-          fontStyle: 'bold',
-          textColor: [15, 23, 42],
-          lineColor: [51, 65, 85],
-          lineWidth: 0.25
-        },
-        headStyles: {
-          fillColor: [241, 245, 249],
-          textColor: [15, 23, 42]
-        },
-        margin: { left: 10, right: 10 }
+        styles: sizeTheme.styles,
+        headStyles: sizeTheme.headStyles,
+        margin: { left: 8, right: 8 }
       });
 
       doc.save(`Размеры_${activeSizeRow.orderNo}_${activeSizeRow.color}${activeSizeRow.rost ? '_' + activeSizeRow.rost : ''}.pdf`);
@@ -4488,48 +4589,37 @@ export default function OrdersView(props: OrdersViewProps) {
         </div>
       )}
 
+      {exportedSheetBanner && (
+        <div className="bg-emerald-950/90 border border-emerald-400/50 rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-100 shadow-lg">
+          <div className="flex items-center gap-2 min-w-0">
+            <FileSpreadsheet className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span className="font-bold truncate">{exportedSheetBanner.title}</span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href={exportedSheetBanner.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black cursor-pointer"
+            >
+              {lang === 'uz' ? 'Google Sheets’da ochish ↗' : 'Открыть в Google Sheets ↗'}
+            </a>
+            <button
+              type="button"
+              onClick={() => setExportedSheetBanner(null)}
+              className="p-1 rounded-lg hover:bg-emerald-900 text-emerald-300 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* =========================================================================
-          ГЛАВНЫЙ ПЕРЕКЛЮЧАТЕЛЬ РАБОЧИХ ЗОН: ВВОД ДАННЫХ | ПАПКИ ЗАКАЗОВ | МОНИТОРИНГ И АНАЛИЗ
+          ГЛАВНЫЙ ПЕРЕКЛЮЧАТЕЛЬ РАБОЧИХ ЗОН: МОНИТОРИНГ И АНАЛИЗ (ПЕРВЫЙ) | ВВОД ДАННЫХ | ПАПКИ ЗАКАЗОВ
          ========================================================================= */}
       <div className="bg-slate-900/85 backdrop-blur-md border border-white/10 rounded-2xl p-2.5 shadow-xl flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-1.5 bg-slate-950/90 p-1 rounded-xl border border-slate-800">
-          <button
-            type="button"
-            onClick={() => {
-              setIsTableFullscreen(false);
-              if (!selectedSizeRowId && derivedLedgerRows[0]) {
-                setSelectedSizeRowId(derivedLedgerRows[0].id);
-              }
-              setActiveTabMode('size_matrix');
-            }}
-            className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-black flex items-center gap-2 cursor-pointer transition-all whitespace-nowrap shrink-0 ${
-              isEntryWorkspace
-                ? 'bg-orange-400 text-slate-950 shadow-lg shadow-orange-950/40'
-                : 'text-slate-300 hover:text-white hover:bg-slate-900'
-            }`}
-          >
-            <FileSpreadsheet className="w-4 h-4" />
-            <span>
-              {lang === 'uz' ? "Ma'lumot kiritish (Excel-jadval)" : 'Ввод данных (Excel-таблица)'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setIsTableFullscreen(false);
-              setActiveTabMode('folders_update');
-            }}
-            className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-black flex items-center gap-2 cursor-pointer transition-all whitespace-nowrap shrink-0 ${
-              isFoldersWorkspace
-                ? 'bg-amber-400 text-slate-950 shadow-lg shadow-amber-950/40'
-                : 'text-slate-300 hover:text-white hover:bg-slate-900'
-            }`}
-          >
-            <FolderOpen className="w-4 h-4" />
-            <span>{lang === 'uz' ? 'Zakazlarni yangilash (Papkalar)' : 'Обновление заказов (Папки)'}</span>
-          </button>
-
           <button
             type="button"
             onClick={() => {
@@ -4546,6 +4636,47 @@ export default function OrdersView(props: OrdersViewProps) {
             <span>{lang === 'uz' ? 'Monitoring va tahlil' : 'Мониторинг и анализ'}</span>
             <Lock className="w-3.5 h-3.5 opacity-80" />
           </button>
+
+          {isSystemOwner && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsTableFullscreen(false);
+                  if (!selectedSizeRowId && derivedLedgerRows[0]) {
+                    setSelectedSizeRowId(derivedLedgerRows[0].id);
+                  }
+                  setActiveTabMode('size_matrix');
+                }}
+                className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-black flex items-center gap-2 cursor-pointer transition-all whitespace-nowrap shrink-0 ${
+                  isEntryWorkspace
+                    ? 'bg-orange-400 text-slate-950 shadow-lg shadow-orange-950/40'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-900'
+                }`}
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                <span>
+                  {lang === 'uz' ? "Ma'lumot kiritish (Excel-jadval)" : 'Ввод данных (Excel-таблица)'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsTableFullscreen(false);
+                  setActiveTabMode('folders_update');
+                }}
+                className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-black flex items-center gap-2 cursor-pointer transition-all whitespace-nowrap shrink-0 ${
+                  isFoldersWorkspace
+                    ? 'bg-amber-400 text-slate-950 shadow-lg shadow-amber-950/40'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-900'
+                }`}
+              >
+                <FolderOpen className="w-4 h-4" />
+                <span>{lang === 'uz' ? 'Zakazlarni yangilash (Papkalar)' : 'Обновление заказов (Папки)'}</span>
+              </button>
+            </>
+          )}
         </div>
 
         {/* Правая зона верхней полосы зависит строго от выбранной рабочей зоны */}
@@ -4557,7 +4688,7 @@ export default function OrdersView(props: OrdersViewProps) {
                 setActiveTabMode(prev => (prev === 'excel_paste' ? 'size_matrix' : 'excel_paste'))
               }
               className={`px-3 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer border transition-all whitespace-nowrap shrink-0 ${
-                activeTabMode === 'excel_paste'
+                effectiveTabMode === 'excel_paste'
                   ? 'bg-emerald-500 text-slate-950 border-emerald-400 shadow'
                   : 'bg-slate-950 text-emerald-300 border-emerald-500/40 hover:bg-slate-800'
               }`}
@@ -4577,8 +4708,8 @@ export default function OrdersView(props: OrdersViewProps) {
               className="px-3 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer border transition-all whitespace-nowrap shrink-0 bg-emerald-950/80 text-emerald-200 border-emerald-500/40 hover:bg-emerald-900/80"
               title={
                 lang === 'uz'
-                  ? 'Har bir bosqich uchun Google Sheets fayllaridan buyurtmalarni avtomatik o‘qish va sinxronlash'
-                  : 'Автоматический импорт и синхронизация заказов из Google Sheets по этапам'
+                  ? 'Har bir bosqich uchun Google Sheets fayllaridan buyurtmalarni avtomatik o‘qish va qoralamaga yuklash'
+                  : 'Автоматический импорт из Google Sheets в черновик до нажатия «Сохранить»'
               }
             >
               <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
@@ -4634,6 +4765,9 @@ export default function OrdersView(props: OrdersViewProps) {
                   ? 'Сохранить'
                   : 'Сохранено'}
               </span>
+              {hasUnsavedChanges && (
+                <span className="w-2 h-2 rounded-full bg-amber-300 animate-pulse" />
+              )}
             </button>
 
             <button
@@ -4684,14 +4818,14 @@ export default function OrdersView(props: OrdersViewProps) {
             {props.onGenerateGoogleDocReport &&
               (monitorPreviewRow?.orderNo ||
                 activeSizeRow?.orderNo ||
-                committedLedgerRows[0]?.orderNo) && (
+                committedDbRows[0]?.orderNo) && (
                 <button
                   type="button"
                   onClick={() =>
                     props.onGenerateGoogleDocReport?.(
                       monitorPreviewRow?.orderNo ||
                         activeSizeRow?.orderNo ||
-                        committedLedgerRows[0]?.orderNo ||
+                        committedDbRows[0]?.orderNo ||
                         ''
                     )
                   }
@@ -4707,14 +4841,16 @@ export default function OrdersView(props: OrdersViewProps) {
                 </button>
               )}
 
-            <button
-              type="button"
-              onClick={() => setIsSheetsImportModalOpen(true)}
-              className="px-3 py-2 bg-emerald-950/80 hover:bg-emerald-900/80 text-emerald-200 font-black rounded-xl text-xs flex items-center gap-1.5 shadow cursor-pointer border border-emerald-500/40 whitespace-nowrap shrink-0"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Google Sheets Import</span>
-            </button>
+            {isSystemOwner && (
+              <button
+                type="button"
+                onClick={() => setIsSheetsImportModalOpen(true)}
+                className="px-3 py-2 bg-emerald-950/80 hover:bg-emerald-900/80 text-emerald-200 font-black rounded-xl text-xs flex items-center gap-1.5 shadow cursor-pointer border border-emerald-500/40 whitespace-nowrap shrink-0"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Google Sheets Import</span>
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -4735,6 +4871,21 @@ export default function OrdersView(props: OrdersViewProps) {
           onChangeSizePreset={handleFolderChangeSizePreset}
           onAddSizeColumn={handleFolderAddSizeColumn}
           onAddColorToFolder={handleFolderAddColorToFolder}
+          onAddBlankExcelRow={handleAddInlineExcelRow}
+          onBulkPasteCells={handleBulkPasteExcelCells}
+          onStructuredExcelPaste={parsedGrid => {
+            setPendingExcelPasteGrid(parsedGrid);
+            setActiveTabMode('excel_paste');
+          }}
+          onOpenPhotoForRow={rowId => {
+            setSelectedSizeRowId(rowId);
+            setIsModelImageModalOpen(true);
+          }}
+          onExportSelectedToGoogleSheets={(selectedRows, titleSuffix, stages) =>
+            void handlePushTableToGoogleSheets(selectedRows, titleSuffix, stages)
+          }
+          isExportingToSheets={isExportingToSheets}
+          modelImages={modelImages}
           onGenerateGoogleDocReport={props.onGenerateGoogleDocReport}
           onRequestDeleteFolder={ordNo => {
             setIsClearAllConfirmOpen(false);
@@ -4757,12 +4908,12 @@ export default function OrdersView(props: OrdersViewProps) {
       )}
 
       {/* =========================================================================
-          МОНИТОРИНГ И АНАЛИЗ (НОВАЯ ПАНЕЛЬ + РАЗМЕРНЫЙ УЧЁТ + РАЗНИЦА + PNG/PDF)
+          МОНИТОРИНГ И АНАЛИЗ (ФАҚАТ БАЗАДА СОХРАНИТ БИЛАН ТАСДИҚЛАНГАН МАЪЛУМОТЛАР)
          ========================================================================= */}
       {isMonitorWorkspace && (
         <OrdersMonitoringDashboard
-          allRows={committedLedgerRows}
-          sizeMatrices={sizeMatrices}
+          allRows={committedDbRows}
+          sizeMatrices={committedDbState.matrices}
           selectedMonth={selectedMonth}
           onChangeMonth={setSelectedMonth}
           selectedBrand={selectedBrand}
@@ -4805,13 +4956,13 @@ export default function OrdersView(props: OrdersViewProps) {
             type="text"
             value={customMonthInput}
             onChange={e => setCustomMonthInput(e.target.value)}
-            placeholder="Например: Февраль 2027"
+            placeholder="01/27 или Февраль 2027"
             className="px-2.5 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-white placeholder:text-slate-500"
             onKeyDown={e => {
               if (e.key === 'Enter') {
                 handleCreateNewMonth();
                 if (activeSizeRow) {
-                  const lbl = customMonthInput.trim() || `${newMonthName} ${newMonthYear}`;
+                  const lbl = formatMonthLabel(customMonthInput.trim() || `${newMonthName} ${newMonthYear}`);
                   if (lbl) updateActiveRowMeta('month', lbl);
                 }
               }
@@ -4820,7 +4971,7 @@ export default function OrdersView(props: OrdersViewProps) {
           <button
             type="button"
             onClick={() => {
-              const lbl = customMonthInput.trim() || `${newMonthName} ${newMonthYear}`;
+              const lbl = formatMonthLabel(customMonthInput.trim() || `${newMonthName} ${newMonthYear}`);
               handleCreateNewMonth();
               if (activeSizeRow && lbl) updateActiveRowMeta('month', lbl);
             }}
@@ -4881,7 +5032,7 @@ export default function OrdersView(props: OrdersViewProps) {
       {/* =========================================================================
           TAB 1.5: ЕДИНАЯ EXCEL-ТАБЛИЦА ДЛЯ ВВОДА ЗАКАЗОВ И РАЗМЕРОВ
          ========================================================================= */}
-      {activeTabMode === 'size_matrix' && (
+      {isSystemOwner && effectiveTabMode === 'size_matrix' && (
         <OrdersExcelGrid
           rows={excelEntryRows}
           savedOrdersCount={savedArchiveCount}
@@ -4929,6 +5080,12 @@ export default function OrdersView(props: OrdersViewProps) {
           }}
           onExportActivePdf={handleExportSizeMatrixPdf}
           onOpenExcelPasteTab={() => setActiveTabMode('excel_paste')}
+          onExportSelectedToGoogleSheets={selectedRows =>
+            void handlePushTableToGoogleSheets(
+              selectedRows,
+              lang === 'uz' ? 'Yangi_kiritish' : 'Ввод_данных'
+            )
+          }
           modelImages={modelImages}
           hasUnsavedChanges={hasUnsavedChanges}
           lastSavedAt={lastSavedAt}
@@ -4940,11 +5097,11 @@ export default function OrdersView(props: OrdersViewProps) {
       {/* =========================================================================
           TAB: СВОБОДНАЯ EXCEL-СРЕДА ДЛЯ ВСТАВКИ ЧЕРЕЗ CTRL+V
          ========================================================================= */}
-      {activeTabMode === 'excel_paste' && (
+      {isSystemOwner && effectiveTabMode === 'excel_paste' && (
         <ExcelPasteSheet
           monthsList={uniqueMonths}
           brandsList={uniqueBrands}
-          defaultMonth={selectedMonth === 'all' ? (uniqueMonths[0] || DEFAULT_MONTHS[0]) : selectedMonth}
+          defaultMonth={selectedMonth === 'all' ? '' : selectedMonth}
           initialGrid={pendingExcelPasteGrid}
           onConsumeInitialGrid={() => setPendingExcelPasteGrid(null)}
           onApplyParsedItems={handleApplyParsedExcelItems}
@@ -4956,7 +5113,7 @@ export default function OrdersView(props: OrdersViewProps) {
       {/* =========================================================================
           TAB 5: НАСТРОЙКИ, БРЕНДЫ, МЕСЯЦЫ И НОРМАТИВЫ
          ========================================================================= */}
-      {activeTabMode === 'settings_photo5' && (
+      {isSystemOwner && effectiveTabMode === 'settings_photo5' && (
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-6 animate-fadeIn">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -5142,7 +5299,7 @@ export default function OrdersView(props: OrdersViewProps) {
                       {rowToDelete.orderNo} • {rowToDelete.color || (lang === 'uz' ? 'Rangsiz' : 'Без цвета')}
                     </p>
                     <p className="text-[11px] text-slate-400">
-                      {lang === 'uz' ? 'Oy:' : 'Месяц:'} {rowToDelete.month || DEFAULT_MONTHS[0]}
+                      {lang === 'uz' ? 'Oy:' : 'Месяц:'} {rowToDelete.month || '—'}
                     </p>
                   </>
                 )
@@ -5212,46 +5369,46 @@ export default function OrdersView(props: OrdersViewProps) {
          ========================================================================= */}
       {isModelImageModalOpen && activeSizeRow && (
         <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-white border-2 border-slate-300 rounded-2xl max-w-lg w-full p-5 shadow-2xl text-slate-950 space-y-4">
-            <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200">
+          <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-5 shadow-2xl text-slate-100 space-y-4">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-800">
               <div>
-                <h3 className="text-sm font-black text-slate-900 uppercase tracking-wide">
+                <h3 className="text-sm font-black text-white uppercase tracking-wide">
                   {lang === 'uz' ? 'Model rasmi / eskizi' : 'Фото / Эскиз модели'}
                 </h3>
-                <p className="text-xs font-bold text-slate-600">
+                <p className="text-xs font-bold text-slate-400">
                   {activeSizeRow.orderNo} • {activeSizeRow.model} • {activeSizeRow.color}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setIsModelImageModalOpen(false)}
-                className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg cursor-pointer"
+                className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="flex items-center justify-center py-4 min-h-[240px] bg-slate-50 rounded-xl border border-slate-200">
+            <div className="flex items-center justify-center py-4 min-h-[240px] bg-slate-950 rounded-xl border border-slate-800">
               {modelImages[activeSizeRow.id] || modelImages[activeSizeRow.model] ? (
                 <img
                   src={modelImages[activeSizeRow.id] || modelImages[activeSizeRow.model]}
                   alt={`${activeSizeRow.model} ${activeSizeRow.color}`}
-                  className="max-h-72 w-auto object-contain rounded-lg border border-slate-200 shadow-sm"
+                  className="max-h-72 w-auto object-contain rounded-lg border border-slate-700 shadow-sm"
                   referrerPolicy="no-referrer"
                 />
               ) : (
                 <div className="flex flex-col items-center justify-center text-center space-y-3 px-4">
-                  <ImageIcon className="w-12 h-12 text-slate-400" />
-                  <p className="text-xs text-slate-600 font-semibold">
+                  <ImageIcon className="w-12 h-12 text-slate-500" />
+                  <p className="text-xs text-slate-400 font-semibold">
                     {lang === 'uz' ? (
                       <>
-                        Model rasmi yoki eskizini biriktirish uchun <strong>«Rasm yuklash»</strong> tugmasini bosing:{' '}
-                        <span className="font-mono font-bold text-slate-900">{activeSizeRow.model}</span>
+                        Model rasmi yoki eskizini biriktirish uchun <strong className="text-white">«Rasm yuklash»</strong> tugmasini bosing:{' '}
+                        <span className="font-mono font-bold text-cyan-300">{activeSizeRow.model}</span>
                       </>
                     ) : (
                       <>
-                        Нажмите <strong>«Загрузить фото»</strong>, чтобы прикрепить эскиз или фото модели{' '}
-                        <span className="font-mono font-bold text-slate-900">{activeSizeRow.model}</span>
+                        Нажмите <strong className="text-white">«Загрузить фото»</strong>, чтобы прикрепить эскиз или фото модели{' '}
+                        <span className="font-mono font-bold text-cyan-300">{activeSizeRow.model}</span>
                       </>
                     )}
                   </p>
@@ -5271,9 +5428,9 @@ export default function OrdersView(props: OrdersViewProps) {
                 <button
                   type="button"
                   onClick={() => modelImageInputRef.current?.click()}
-                  className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                 >
-                  <ImageIcon className="w-3.5 h-3.5 text-amber-400" />
+                  <ImageIcon className="w-3.5 h-3.5 text-amber-300" />
                   <span>{lang === 'uz' ? 'Rasm yuklash' : 'Загрузить фото'}</span>
                 </button>
                 {(modelImages[activeSizeRow.id] || modelImages[activeSizeRow.model]) && (
@@ -5287,7 +5444,7 @@ export default function OrdersView(props: OrdersViewProps) {
                         return next;
                       });
                     }}
-                    className="px-3 py-2 text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer"
+                    className="px-3 py-2 text-rose-300 bg-rose-500/15 hover:bg-rose-600 hover:text-white border border-rose-500/30 rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>{lang === 'uz' ? "Rasmni o'chirish" : 'Удалить фото'}</span>
@@ -5297,7 +5454,7 @@ export default function OrdersView(props: OrdersViewProps) {
               <button
                 type="button"
                 onClick={() => setIsModelImageModalOpen(false)}
-                className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-900 font-bold rounded-xl text-xs cursor-pointer"
+                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-bold rounded-xl text-xs cursor-pointer"
               >
                 {lang === 'uz' ? 'Yopish' : 'Закрыть'}
               </button>
@@ -5343,7 +5500,13 @@ export default function OrdersView(props: OrdersViewProps) {
             <div className="p-4 sm:p-5 overflow-y-auto flex-1">
               <GoogleSheetsStageImport
                 lang={lang}
+                saveTarget="draft"
                 onShowNotice={(_type, text) => showNotice(text)}
+                onSyncCompleted={report => {
+                  if (report.hasChanges && isSystemOwner && isMonitorWorkspace) {
+                    setActiveTabMode('size_matrix');
+                  }
+                }}
                 onOpenWorkspaceSheets={
                   props.onOpenGoogleSheetsSync
                     ? () => {

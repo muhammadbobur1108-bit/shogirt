@@ -10,6 +10,44 @@
   }
 }
 
+/* Hide scrollbars cleanly while keeping horizontal/vertical scrollability */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* Dedicated Mobile Mode Adaptation (toggled via header Mobile Mode button or mobile viewport) */
+.erp-mobile-mode button,
+.erp-mobile-mode a,
+.erp-mobile-mode select,
+.erp-mobile-mode input[type="text"],
+.erp-mobile-mode input[type="number"],
+.erp-mobile-mode input[type="date"] {
+  min-height: 40px;
+}
+
+.erp-mobile-mode #workspace-grid {
+  padding-left: 0.65rem;
+  padding-right: 0.65rem;
+  padding-bottom: 5.5rem;
+}
+
+.erp-mobile-mode .grid[class*="md:grid-cols-"],
+.erp-mobile-mode .grid[class*="lg:grid-cols-"],
+.erp-mobile-mode .grid[class*="xl:grid-cols-"] {
+  grid-template-columns: repeat(1, minmax(0, 1fr)) !important;
+}
+
+.erp-mobile-mode .overflow-x-auto,
+.erp-mobile-mode .overflow-auto {
+  -webkit-overflow-scrolling: touch;
+}
+
 @media print {
   html, body {
     background: #ffffff !important;
@@ -18,4 +56,3 @@
     print-color-adjust: exact !important;
   }
 }
-

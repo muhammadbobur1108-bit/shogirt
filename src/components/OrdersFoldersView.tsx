@@ -1,19 +1,25 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import * as XLSX from 'xlsx';
 import {
   Folder,
   FolderOpen,
   ArrowLeft,
   Search,
   FileText,
+  FileSpreadsheet,
   Save,
   Plus,
   Filter,
   Ruler,
   MessageSquare,
   CheckCircle2,
-  Trash2
+  Trash2,
+  Table as TableIcon,
+  LayoutGrid,
+  Check,
+  Sparkles
 } from 'lucide-react';
 import {
   FactoryLedgerRow,
@@ -26,6 +32,10 @@ import {
   getEffectiveDisplaySizes
 } from '../lib/ordersSizeStore';
 import { registerCyrillicFonts } from '../lib/pdfCyrillicFonts';
+import { getBoldPdfTableStyles } from '../lib/pdfTableTheme';
+import { formatMonthLabel } from '../lib/monthFormatter';
+import { buildFiveStageExcelExportMatrix } from '../services/googleSheetsService';
+import OrdersExcelGrid, { ExcelColumnDef } from './OrdersExcelGrid';
 import { Language } from '../locales';
 
 interface OrdersFoldersViewProps {
@@ -44,6 +54,26 @@ interface OrdersFoldersViewProps {
   onChangeSizePreset: (rowId: string, presetId: Exclude<SizePresetId, 'custom'>) => void;
   onAddSizeColumn: (rowId: string, newSize: string) => void;
   onAddColorToFolder: (orderNo: string, templateRow?: FactoryLedgerRow) => void;
+  onAddBlankExcelRow?: (sizes: string[], cloneFromRow?: FactoryLedgerRow) => string;
+  onBulkPasteCells?: (
+    startRowIdx: number,
+    startColIdx: number,
+    visibleRows: FactoryLedgerRow[],
+    colKeys: ExcelColumnDef[],
+    stage: keyof SizeCellValues,
+    pastedGrid: string[][],
+    defaultSizes: string[],
+    subRowTargets?: Array<{ row: FactoryLedgerRow; stage: keyof SizeCellValues }>
+  ) => void;
+  onStructuredExcelPaste?: (parsedGrid: string[][]) => void;
+  onOpenPhotoForRow?: (rowId: string) => void;
+  onExportSelectedToGoogleSheets?: (
+    selectedRows: FactoryLedgerRow[],
+    titleSuffix?: string,
+    stages?: Array<keyof SizeCellValues>
+  ) => void;
+  isExportingToSheets?: boolean;
+  modelImages?: Record<string, string>;
   onRequestDeleteFolder: (orderNo: string) => void;
   onRequestDeleteRow: (row: FactoryLedgerRow) => void;
   onSaveAll: () => void;
@@ -59,6 +89,8 @@ const STAGES: Array<{ key: keyof SizeCellValues; uz: string; ru: string; tone: s
   { key: 'sew', uz: 'Tikuv', ru: 'Пошив', tone: 'text-emerald-300' },
   { key: 'pack', uz: 'Qadoq (1-sort)', ru: 'Упак. (1-сорт)', tone: 'text-amber-300 font-bold' }
 ];
+
+const ALL_FIVE_STAGES: Array<keyof SizeCellValues> = ['order', 'cut', 'dist', 'sew', 'pack'];
 
 function fmtInt(val: number): string {
   return Math.round(val || 0)
@@ -78,6 +110,13 @@ export default function OrdersFoldersView({
   onChangeSizePreset,
   onAddSizeColumn,
   onAddColorToFolder,
+  onAddBlankExcelRow,
+  onBulkPasteCells,
+  onStructuredExcelPaste,
+  onOpenPhotoForRow,
+  onExportSelectedToGoogleSheets,
+  isExportingToSheets = false,
+  modelImages = {},
   onRequestDeleteFolder,
   onRequestDeleteRow,
   onSaveAll,
@@ -91,9 +130,12 @@ export default function OrdersFoldersView({
   const [filterMonth, setFilterMonth] = useState<string>('all');
   const [filterBrand, setFilterBrand] = useState<string>('all');
   const [searchOrder, setSearchOrder] = useState<string>('');
+  const [selectedFolderOrderNos, setSelectedFolderOrderNos] = useState<string[]>([]);
 
-  // Currently opened folder (null = list view showing ONLY Order No)
+  // Currently opened folder (null = folder list view)
   const [openedOrderNo, setOpenedOrderNo] = useState<string | null>(null);
+  const [folderViewMode, setFolderViewMode] = useState<'excel5' | 'cards'>('excel5');
+  const [selectedExcelRowId, setSelectedExcelRowId] = useState<string>('');
 
   // Filters inside an opened folder
   const [insideColorFilter, setInsideColorFilter] = useState<string>('all');
@@ -137,6 +179,12 @@ export default function OrdersFoldersView({
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [filteredCommittedRows]);
 
+  const targetFolderExportRows = useMemo(() => {
+    if (selectedFolderOrderNos.length === 0) return filteredCommittedRows;
+    const selectedSet = new Set(selectedFolderOrderNos);
+    return filteredCommittedRows.filter(r => selectedSet.has((r.orderNo || '').trim()));
+  }, [filteredCommittedRows, selectedFolderOrderNos]);
+
   // Rows belonging to currently opened order folder
   const folderRowsAll = useMemo(() => {
     if (!openedOrderNo) return [];
@@ -149,6 +197,12 @@ export default function OrdersFoldersView({
       setOpenedOrderNo(null);
     }
   }, [openedOrderNo, allRows]);
+
+  useEffect(() => {
+    if (folderRowsAll.length > 0 && !folderRowsAll.some(r => r.id === selectedExcelRowId)) {
+      setSelectedExcelRowId(folderRowsAll[0].id);
+    }
+  }, [folderRowsAll, selectedExcelRowId]);
 
   const folderColorsList = useMemo(() => {
     const set = new Set<string>();
@@ -167,7 +221,57 @@ export default function OrdersFoldersView({
     });
   }, [folderRowsAll, insideColorFilter, isUz]);
 
-  // Export PDF for filtered list OR opened folder OR single color row
+  const handleToggleFolderSelect = (orderNo: string) => {
+    setSelectedFolderOrderNos(prev =>
+      prev.includes(orderNo) ? prev.filter(o => o !== orderNo) : [...prev, orderNo]
+    );
+  };
+
+  const handleToggleAllFoldersSelection = () => {
+    if (folderOrderNos.length === 0) return;
+    if (selectedFolderOrderNos.length === folderOrderNos.length) {
+      setSelectedFolderOrderNos([]);
+    } else {
+      setSelectedFolderOrderNos([...folderOrderNos]);
+    }
+  };
+
+  const handleExportFiveStageXlsx = (rowsToExport: FactoryLedgerRow[], filePrefix: string) => {
+    if (rowsToExport.length === 0) {
+      onNotice(isUz ? "Excel eksporti uchun ma'lumot yo'q" : 'Нет данных для экспорта в Excel');
+      return;
+    }
+    const { aoa } = buildFiveStageExcelExportMatrix(rowsToExport, sizeMatrices, lang, ALL_FIVE_STAGES);
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!cols'] = [
+      { wch: 5 },
+      { wch: 15 },
+      { wch: 14 },
+      { wch: 15 },
+      { wch: 20 },
+      { wch: 14 },
+      { wch: 12 },
+      { wch: 10 },
+      { wch: 12 },
+      ...Array.from({ length: Math.max(1, (aoa[0]?.length || 16) - 15) }, () => ({ wch: 8 })),
+      { wch: 11 },
+      { wch: 9 },
+      { wch: 10 },
+      { wch: 11 },
+      { wch: 9 },
+      { wch: 22 }
+    ];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, isUz ? '5_Bosqich' : '5_Этапов');
+    XLSX.writeFile(wb, `${filePrefix}_${new Date().toISOString().split('T')[0]}.xlsx`);
+    onNotice(
+      isUz
+        ? `5-bosqichli Excel (.xlsx) yuklab olindi (${rowsToExport.length} qator)`
+        : `5-этапный Excel (.xlsx) скачан (${rowsToExport.length} строк)`
+    );
+  };
+
+  // Export PDF for filtered list OR opened folder OR single color row (crisp dark bold styling)
   const handleExportFolderReportPdf = async (
     rowsToPrint: FactoryLedgerRow[],
     reportTitle: string,
@@ -180,21 +284,23 @@ export default function OrdersFoldersView({
     try {
       const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
       const fontName = await registerCyrillicFonts(doc);
+      const compactTheme = getBoldPdfTableStyles(fontName, { compact: true, bodyFontSize: 8.2, headFontSize: 8.5, cellPadding: 1.5 });
+      const detailTheme = getBoldPdfTableStyles(fontName, { halign: 'center', bodyFontSize: 9.5, headFontSize: 9.8, cellPadding: 2.2 });
 
       doc.setFont(fontName, 'bold');
-      doc.setFontSize(13);
+      doc.setFontSize(14);
       doc.setTextColor(15, 23, 42);
-      doc.text(reportTitle, 12, 14);
+      doc.text(reportTitle, 10, 14);
 
-      doc.setFont(fontName, 'normal');
-      doc.setFontSize(8.5);
-      doc.setTextColor(71, 85, 105);
+      doc.setFont(fontName, 'bold');
+      doc.setFontSize(9.5);
+      doc.setTextColor(30, 41, 59);
       doc.text(
         `${isUz ? 'Sana' : 'Дата'}: ${new Date().toLocaleDateString('ru-RU')}   |   ${
           isUz ? 'Qatorlar' : 'Строк'
         }: ${rowsToPrint.length}`,
-        12,
-        20
+        10,
+        20.5
       );
 
       // Summary table of rows + differences + notes
@@ -240,9 +346,10 @@ export default function OrdersFoldersView({
           ];
         }),
         theme: 'grid',
-        styles: { font: fontName, fontSize: 6.5, cellPadding: 1.2, textColor: [15, 23, 42] },
-        headStyles: { fillColor: [14, 116, 144], textColor: [255, 255, 255], fontStyle: 'bold' },
-        margin: { left: 8, right: 8 }
+        styles: compactTheme.styles,
+        headStyles: compactTheme.headStyles,
+        alternateRowStyles: compactTheme.alternateRowStyles,
+        margin: { left: 6, right: 6 }
       });
 
       // Add per-color size breakdown pages for detailed view
@@ -254,18 +361,20 @@ export default function OrdersFoldersView({
 
         doc.addPage('a4', 'landscape');
         doc.setFont(fontName, 'bold');
-        doc.setFontSize(12);
+        doc.setFontSize(13.5);
+        doc.setTextColor(15, 23, 42);
         doc.text(
           `${r.orderNo} — ${r.model} — ${r.color || (isUz ? 'Rangsiz' : 'Без цвета')}${r.rost ? ` (${r.rost})` : ''}`,
-          12,
+          10,
           14
         );
-        doc.setFont(fontName, 'normal');
-        doc.setFontSize(8.5);
+        doc.setFont(fontName, 'bold');
+        doc.setFontSize(9.5);
+        doc.setTextColor(30, 41, 59);
         doc.text(
-          `${r.brand ? `${r.brand} | ` : ''}${r.month || ''} | ${isUz ? 'Izoh' : 'Примечание'}: ${r.notes || '—'}`,
-          12,
-          20
+          `${r.brand ? `${r.brand} | ` : ''}${r.month || '—'} | ${isUz ? 'Izoh' : 'Примечание'}: ${r.notes || '—'}`,
+          10,
+          20.5
         );
 
         const stagesRows = STAGES.map(st => {
@@ -283,9 +392,10 @@ export default function OrdersFoldersView({
           head: [[isUz ? 'Bosqich' : 'Этап', ...sizes, isUz ? 'JAMI' : 'ВСЕГО']],
           body: stagesRows,
           theme: 'grid',
-          styles: { font: fontName, fontSize: 8, halign: 'center', cellPadding: 2 },
-          headStyles: { fillColor: [30, 58, 138], textColor: [255, 255, 255], fontStyle: 'bold' },
-          margin: { left: 10, right: 10 }
+          styles: detailTheme.styles,
+          headStyles: detailTheme.headStyles,
+          alternateRowStyles: detailTheme.alternateRowStyles,
+          margin: { left: 8, right: 8 }
         });
       });
 
@@ -298,12 +408,19 @@ export default function OrdersFoldersView({
   };
 
   // =========================================================================
-  // VIEW 1: CLEAN FOLDER LIST (Shows ONLY Order No as requested)
+  // VIEW 1: CLEAN FOLDER LIST + MULTI-SELECT EXCEL / GOOGLE SHEETS / PDF EXPORT
   // =========================================================================
   if (!openedOrderNo) {
+    const selectedLabel =
+      selectedFolderOrderNos.length > 0
+        ? `(${selectedFolderOrderNos.length})`
+        : folderOrderNos.length > 0
+        ? `(${folderOrderNos.length})`
+        : '';
+
     return (
       <div className="space-y-4 text-white animate-fadeIn">
-        {/* Top Filters & Separate Report PDF Bar */}
+        {/* Top Filters & Excel / Sheets / PDF Bar */}
         <div className="bg-[#060f28]/95 backdrop-blur-md border border-[#1e3a6e] rounded-2xl p-4 shadow-xl space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -317,28 +434,116 @@ export default function OrdersFoldersView({
               </h2>
               <p className="text-xs text-cyan-300 mt-0.5">
                 {isUz
-                  ? "Zakaz papkasini oching — ichidagi barcha ranglar va bosqichlarni alohida tahrirlash hamda PDF olish mumkin."
-                  : 'Откройте папку заказа — внутри доступны все цвета, этапы для отдельного редактирования и PDF-отчёты.'}
+                  ? "Zakaz papkasini oching — ichida 5-bosqichli Ctrl+V Excel jadvali va rang kartochkalari ochiladi. O'zgarishlar brauzerda avto-saqlanadi, «Saqlash» bosilgach bazaga yoziladi."
+                  : 'Откройте папку заказа — внутри открывается 5-этапная Excel-таблица (Ctrl+V) и карточки цветов. Правки автосохраняются в браузере, запись в базу — по кнопке «Сохранить».'}
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {folderOrderNos.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleToggleAllFoldersSelection}
+                  className="px-3 py-2 bg-[#0b1838] hover:bg-[#132554] text-slate-200 font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer border border-[#1e3a6e] whitespace-nowrap"
+                >
+                  <Check className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>
+                    {selectedFolderOrderNos.length === folderOrderNos.length
+                      ? isUz
+                        ? 'Tanlovni bekor qilish'
+                        : 'Снять выделение'
+                      : isUz
+                      ? 'Barchasini tanlash'
+                      : 'Выбрать все'}
+                  </span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() =>
+                  handleExportFiveStageXlsx(
+                    targetFolderExportRows,
+                    selectedFolderOrderNos.length === 1
+                      ? `Zakaz_${selectedFolderOrderNos[0]}`
+                      : 'Zakazlar_Papkalar_5_Bosqich'
+                  )
+                }
+                className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-black rounded-xl text-xs flex items-center gap-1.5 cursor-pointer shadow border border-emerald-400/40 whitespace-nowrap shrink-0"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>
+                  {isUz ? `Excel (.xlsx) ${selectedLabel}` : `Excel (.xlsx) ${selectedLabel}`}
+                </span>
+              </button>
+
+              {onExportSelectedToGoogleSheets && (
+                <button
+                  type="button"
+                  disabled={isExportingToSheets}
+                  onClick={() =>
+                    onExportSelectedToGoogleSheets(
+                      targetFolderExportRows,
+                      selectedFolderOrderNos.length > 0
+                        ? selectedFolderOrderNos.join(', ')
+                        : isUz
+                        ? 'Papkalar'
+                        : 'Папки',
+                      ALL_FIVE_STAGES
+                    )
+                  }
+                  className="px-3.5 py-2 bg-cyan-500 hover:bg-cyan-400 disabled:opacity-60 text-slate-950 font-black rounded-xl text-xs flex items-center gap-1.5 cursor-pointer shadow whitespace-nowrap shrink-0"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span>
+                    {isExportingToSheets
+                      ? isUz
+                        ? 'Yuklanmoqda...'
+                        : 'Экспорт...'
+                      : `Google Sheets ${selectedLabel}`}
+                  </span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() =>
                   handleExportFolderReportPdf(
-                    filteredCommittedRows,
-                    isUz ? 'ZAKAZLAR PAPKALARI HISOBOTI — CHUST TEXTILE' : 'ОТЧЁТ ПО ПАПКАМ ЗАКАЗОВ — CHUST TEXTILE',
+                    targetFolderExportRows,
+                    isUz
+                      ? 'ZAKAZLAR PAPKALARI HISOBOTI — CHUST TEXTILE'
+                      : 'ОТЧЁТ ПО ПАПКАМ ЗАКАЗОВ — CHUST TEXTILE',
                     `Zakazlar_Hisobot_${new Date().toISOString().split('T')[0]}.pdf`
                   )
                 }
                 className="px-3.5 py-2 bg-rose-600 hover:bg-rose-500 text-white font-black rounded-xl text-xs flex items-center gap-1.5 cursor-pointer shadow border border-rose-400/40 whitespace-nowrap shrink-0"
               >
                 <FileText className="w-3.5 h-3.5" />
-                <span>{isUz ? 'Alohida Otchet PDF' : 'Отдельный отчёт PDF'}</span>
+                <span>{isUz ? `Alohida Otchet PDF ${selectedLabel}` : `Отдельный отчёт PDF ${selectedLabel}`}</span>
               </button>
             </div>
           </div>
+
+          {hasUnsavedChanges && (
+            <div className="bg-amber-500/15 border border-amber-400/40 rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200">
+              <div className="flex items-center gap-2 font-bold">
+                <Sparkles className="w-4 h-4 text-amber-300 shrink-0" />
+                <span>
+                  {isUz
+                    ? "Papkadagi o'zgarishlar brauzerda vaqtinchalik saqlandi. Bazaga va Monitoringga yozish uchun «Saqlash» tugmasini bosing."
+                    : 'Изменения в папках автосохранены в браузере. Для записи в базу и Мониторинг нажмите «Сохранить».'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onSaveAll}
+                className="px-3 py-1 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black rounded-lg text-xs flex items-center gap-1 cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{isUz ? 'Saqlash' : 'Сохранить'}</span>
+              </button>
+            </div>
+          )}
 
           {/* Filter Strip */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
@@ -381,7 +586,7 @@ export default function OrdersFoldersView({
           </div>
         </div>
 
-        {/* Folder Grid — Strictly Clean Order Numbers Only */}
+        {/* Folder Grid */}
         {folderOrderNos.length === 0 ? (
           <div className="bg-[#060f28]/90 border border-[#1e3a6e] rounded-2xl p-12 text-center text-slate-300 text-sm">
             {isUz
@@ -390,36 +595,60 @@ export default function OrdersFoldersView({
           </div>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
-            {folderOrderNos.map(orderNo => (
-              <div
-                key={`fld-${orderNo}`}
-                className="group relative bg-[#0b1838]/95 hover:bg-[#122658] border border-[#1e3a6e] hover:border-amber-400/70 rounded-xl flex items-center shadow-lg transition-all"
-              >
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOpenedOrderNo(orderNo);
-                    setInsideColorFilter('all');
-                    setInsideStageFilter('all');
-                  }}
-                  className="flex-1 min-w-0 px-3.5 py-4 flex items-center gap-2.5 cursor-pointer text-left"
+            {folderOrderNos.map(orderNo => {
+              const isChecked = selectedFolderOrderNos.includes(orderNo);
+              return (
+                <div
+                  key={`fld-${orderNo}`}
+                  className={`group relative rounded-xl flex items-center shadow-lg transition-all border ${
+                    isChecked
+                      ? 'bg-[#122a63] border-cyan-400 ring-1 ring-cyan-400/50'
+                      : 'bg-[#0b1838]/95 hover:bg-[#122658] border-[#1e3a6e] hover:border-amber-400/70'
+                  }`}
                 >
-                  <Folder className="w-6 h-6 text-amber-400 group-hover:scale-110 transition-transform shrink-0" />
-                  <span className="font-black text-sm text-white truncate tracking-wide">{orderNo}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={e => {
-                    e.stopPropagation();
-                    onRequestDeleteFolder(orderNo);
-                  }}
-                  className="mr-2 p-1.5 rounded-lg text-slate-400 hover:text-rose-300 hover:bg-rose-500/20 border border-transparent hover:border-rose-500/40 cursor-pointer transition-colors shrink-0"
-                  title={isUz ? "Zakaz papkasini o'chirish" : 'Удалить папку заказа'}
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ))}
+                  <button
+                    type="button"
+                    onClick={e => {
+                      e.stopPropagation();
+                      handleToggleFolderSelect(orderNo);
+                    }}
+                    className={`ml-2.5 w-5 h-5 rounded-md border flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                      isChecked
+                        ? 'bg-cyan-400 border-cyan-300 text-slate-950'
+                        : 'bg-slate-900/90 border-slate-600 text-transparent hover:border-cyan-400'
+                    }`}
+                    title={isUz ? 'Eksport uchun tanlash' : 'Выбрать для экспорта'}
+                  >
+                    <Check className="w-3.5 h-3.5 stroke-[3]" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenedOrderNo(orderNo);
+                      setInsideColorFilter('all');
+                      setInsideStageFilter('all');
+                    }}
+                    className="flex-1 min-w-0 px-2.5 py-4 flex items-center gap-2 cursor-pointer text-left"
+                  >
+                    <Folder className="w-5 h-5 text-amber-400 group-hover:scale-110 transition-transform shrink-0" />
+                    <span className="font-black text-sm text-white truncate tracking-wide">{orderNo}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={e => {
+                      e.stopPropagation();
+                      onRequestDeleteFolder(orderNo);
+                    }}
+                    className="mr-1.5 p-1.5 rounded-lg text-slate-400 hover:text-rose-300 hover:bg-rose-500/20 border border-transparent hover:border-rose-500/40 cursor-pointer transition-colors shrink-0"
+                    title={isUz ? "Zakaz papkasini o'chirish" : 'Удалить папку заказа'}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
@@ -427,13 +656,13 @@ export default function OrdersFoldersView({
   }
 
   // =========================================================================
-  // VIEW 2: INSIDE AN ORDER FOLDER (All colors of that order editable separately)
+  // VIEW 2: INSIDE AN ORDER FOLDER (5-Stage Excel Ctrl+V + Color Cards)
   // =========================================================================
   const firstRow = folderRowsAll[0];
 
   return (
     <div className="space-y-4 text-white animate-fadeIn">
-      {/* Top Folder Header + Filters + PDF + Save */}
+      {/* Top Folder Header + Mode Toggle + Excel / Sheets / PDF + Save */}
       <div className="bg-[#060f28]/95 backdrop-blur-md border border-[#1e3a6e] rounded-2xl p-4 shadow-2xl space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 flex-wrap">
@@ -466,6 +695,33 @@ export default function OrdersFoldersView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1 bg-slate-950/90 border border-slate-700 rounded-xl p-1">
+              <button
+                type="button"
+                onClick={() => setFolderViewMode('excel5')}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-black flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap ${
+                  folderViewMode === 'excel5'
+                    ? 'bg-emerald-500 text-slate-950 shadow'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <TableIcon className="w-3.5 h-3.5" />
+                <span>{isUz ? '5-bosqich Excel (Ctrl+V)' : 'Excel 5 этапов (Ctrl+V)'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setFolderViewMode('cards')}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-black flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap ${
+                  folderViewMode === 'cards'
+                    ? 'bg-amber-400 text-slate-950 shadow'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span>{isUz ? 'Rang kartochkalari' : 'Карточки цветов'}</span>
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={() => onAddColorToFolder(openedOrderNo, firstRow)}
@@ -474,6 +730,31 @@ export default function OrdersFoldersView({
               <Plus className="w-3.5 h-3.5" />
               <span>{isUz ? 'Yangi rang qo‘shish' : 'Добавить цвет'}</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                handleExportFiveStageXlsx(visibleFolderRows, `Zakaz_${openedOrderNo}_5_Bosqich`)
+              }
+              className="px-3 py-2 bg-teal-600 hover:bg-teal-500 text-white font-black rounded-xl text-xs flex items-center gap-1.5 cursor-pointer shadow border border-teal-400/40 whitespace-nowrap shrink-0"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>Excel (.xlsx)</span>
+            </button>
+
+            {onExportSelectedToGoogleSheets && (
+              <button
+                type="button"
+                disabled={isExportingToSheets}
+                onClick={() =>
+                  onExportSelectedToGoogleSheets(visibleFolderRows, openedOrderNo, ALL_FIVE_STAGES)
+                }
+                className="px-3 py-2 bg-cyan-500 hover:bg-cyan-400 disabled:opacity-60 text-slate-950 font-black rounded-xl text-xs flex items-center gap-1.5 cursor-pointer shadow whitespace-nowrap shrink-0"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>{isExportingToSheets ? (isUz ? 'Yuklanmoqda...' : 'Экспорт...') : 'Google Sheets'}</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -495,11 +776,6 @@ export default function OrdersFoldersView({
                 type="button"
                 onClick={() => onGenerateGoogleDocReport(openedOrderNo)}
                 className="px-3 py-2 bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-white font-black rounded-xl text-xs flex items-center gap-1.5 cursor-pointer shadow border border-cyan-400/40 whitespace-nowrap shrink-0"
-                title={
-                  isUz
-                    ? 'Ushbu buyurtma uchun o‘lcham matritsalari bilan Google Doc hisobot yaratish'
-                    : 'Создать официальный отчёт Google Doc с размерными матрицами'
-                }
               >
                 <FileText className="w-3.5 h-3.5" />
                 <span>Google Doc</span>
@@ -511,7 +787,7 @@ export default function OrdersFoldersView({
               onClick={onSaveAll}
               className={`px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer shadow whitespace-nowrap shrink-0 border ${
                 hasUnsavedChanges
-                  ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 border-emerald-300'
+                  ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 border-emerald-300 ring-2 ring-emerald-400/40'
                   : 'bg-emerald-700 hover:bg-emerald-600 text-white border-emerald-500/60'
               }`}
             >
@@ -539,6 +815,17 @@ export default function OrdersFoldersView({
           </div>
         </div>
 
+        {hasUnsavedChanges && (
+          <div className="bg-amber-500/15 border border-amber-400/40 rounded-xl px-3.5 py-2 flex items-center gap-2 text-xs text-amber-200 font-bold">
+            <Sparkles className="w-4 h-4 text-amber-300 shrink-0" />
+            <span>
+              {isUz
+                ? "O'zgarishlar brauzerda vaqtinchalik saqlandi — bazaga va Monitoringga yozish uchun «O'zgarishlarni saqlash» tugmasini bosing."
+                : 'Изменения автосохранены в браузере — для записи в базу и Мониторинг нажмите «Сохранить изменения».'}
+            </span>
+          </div>
+        )}
+
         {/* Filters Inside Folder */}
         <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-[#1e3a6e]/70 text-xs">
           <div className="flex items-center gap-1.5 text-cyan-300 font-bold">
@@ -559,322 +846,368 @@ export default function OrdersFoldersView({
             ))}
           </select>
 
-          <div className="flex items-center gap-1 flex-wrap bg-[#0b1838] border border-[#1e3a6e] rounded-lg p-1">
-            <button
-              type="button"
-              onClick={() => setInsideStageFilter('all')}
-              className={`px-2.5 py-1 rounded text-[11px] font-bold cursor-pointer ${
-                insideStageFilter === 'all' ? 'bg-cyan-500 text-slate-950 font-black' : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              {isUz ? 'Barcha bosqichlar' : 'Все этапы'}
-            </button>
-            {STAGES.map(st => (
+          {folderViewMode === 'cards' && (
+            <div className="flex items-center gap-1 flex-wrap bg-[#0b1838] border border-[#1e3a6e] rounded-lg p-1">
               <button
-                key={`flt-st-${st.key}`}
                 type="button"
-                onClick={() => setInsideStageFilter(st.key)}
+                onClick={() => setInsideStageFilter('all')}
                 className={`px-2.5 py-1 rounded text-[11px] font-bold cursor-pointer ${
-                  insideStageFilter === st.key ? 'bg-amber-400 text-slate-950 font-black' : 'text-slate-300 hover:text-white'
+                  insideStageFilter === 'all' ? 'bg-cyan-500 text-slate-950 font-black' : 'text-slate-300 hover:text-white'
                 }`}
               >
-                {isUz ? st.uz : st.ru}
+                {isUz ? 'Barcha bosqichlar' : 'Все этапы'}
               </button>
-            ))}
-          </div>
+              {STAGES.map(st => (
+                <button
+                  key={`flt-st-${st.key}`}
+                  type="button"
+                  onClick={() => setInsideStageFilter(st.key)}
+                  className={`px-2.5 py-1 rounded text-[11px] font-bold cursor-pointer ${
+                    insideStageFilter === st.key ? 'bg-amber-400 text-slate-950 font-black' : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {isUz ? st.uz : st.ru}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Individual Editable Color Cards inside the Order Folder */}
-      <div className="space-y-4">
-        {visibleFolderRows.map((row, idx) => {
-          const mat = sizeMatrices[row.id];
-          const sizes = mat ? (mat.sizes.length > 0 ? mat.sizes : [...SIZE_PRESETS.alpha_xs_3xl.sizes]) : [...SIZE_PRESETS.alpha_xs_3xl.sizes];
-          const activeStages = insideStageFilter === 'all' ? STAGES : STAGES.filter(s => s.key === insideStageFilter);
+      {/* Mode 1: 5-Stage Ctrl+V Excel Grid inside the Folder */}
+      {folderViewMode === 'excel5' ? (
+        <OrdersExcelGrid
+          rows={visibleFolderRows}
+          sizeMatrices={sizeMatrices}
+          monthsList={monthsList}
+          brandsList={brandsList}
+          selectedRowId={selectedExcelRowId || visibleFolderRows[0]?.id || ''}
+          onSelectRow={setSelectedExcelRowId}
+          onUpdateRowField={onUpdateRowField}
+          onUpdateSizeCell={onUpdateSizeCell}
+          onUpdateDefect={onUpdateDefect}
+          onAddBlankExcelRow={(sizes, cloneFrom) =>
+            onAddBlankExcelRow
+              ? onAddBlankExcelRow(sizes, cloneFrom || firstRow)
+              : ''
+          }
+          onBulkPasteCells={onBulkPasteCells || (() => {})}
+          onStructuredExcelPaste={onStructuredExcelPaste || (() => {})}
+          onOpenPhotoForRow={onOpenPhotoForRow || (() => {})}
+          onRequestDeleteRow={onRequestDeleteRow}
+          onExportActivePdf={() =>
+            handleExportFolderReportPdf(
+              visibleFolderRows,
+              `${isUz ? 'ZAKAZ HISOBOTI' : 'ОТЧЁТ ПО ЗАКАЗУ'}: ${openedOrderNo}`,
+              `Zakaz_${openedOrderNo}_${new Date().toISOString().split('T')[0]}.pdf`
+            )
+          }
+          onOpenExcelPasteTab={() => onStructuredExcelPaste?.([])}
+          onExportSelectedToGoogleSheets={onExportSelectedToGoogleSheets}
+          isExportingToSheets={isExportingToSheets}
+          initialSelectedStages={ALL_FIVE_STAGES}
+          hideArchiveToggle={true}
+          modelImages={modelImages}
+          hasUnsavedChanges={hasUnsavedChanges}
+          lastSavedAt={null}
+          onNotice={onNotice}
+          lang={lang}
+        />
+      ) : (
+        /* Mode 2: Individual Editable Color Cards inside the Order Folder */
+        <div className="space-y-4">
+          {visibleFolderRows.map((row, idx) => {
+            const mat = sizeMatrices[row.id];
+            const sizes = mat ? (mat.sizes.length > 0 ? mat.sizes : [...SIZE_PRESETS.alpha_xs_3xl.sizes]) : [...SIZE_PRESETS.alpha_xs_3xl.sizes];
+            const activeStages = insideStageFilter === 'all' ? STAGES : STAGES.filter(s => s.key === insideStageFilter);
 
-          const diffCutDist = (row.qtyCut || 0) - (row.qtyDistribution || 0);
-          const diffDistSew = (row.qtyDistribution || 0) - (row.qtySewing || 0);
-          const diffSewPack1 = (row.qtySewing || 0) - (row.qtyPackaging || 0);
-          const totalPack = (row.qtyPackaging || 0) + (row.qtyDefect || 0);
-          const diffSewTotal = (row.qtySewing || 0) - totalPack;
+            const diffCutDist = (row.qtyCut || 0) - (row.qtyDistribution || 0);
+            const diffDistSew = (row.qtyDistribution || 0) - (row.qtySewing || 0);
+            const diffSewPack1 = (row.qtySewing || 0) - (row.qtyPackaging || 0);
+            const totalPack = (row.qtyPackaging || 0) + (row.qtyDefect || 0);
+            const diffSewTotal = (row.qtySewing || 0) - totalPack;
 
-          return (
-            <div
-              key={`fld-row-${row.id}`}
-              className="bg-[#0b1838]/95 border border-[#1e3a6e] rounded-2xl p-4 shadow-xl space-y-3"
-            >
-              {/* Color Header + Meta Inputs + Individual Color PDF */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#1e3a6e]/80">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-mono font-black text-amber-300 px-2 py-0.5 bg-[#060f28] rounded border border-[#1e3a6e]">
-                    #{idx + 1}
-                  </span>
-                  <input
-                    type="text"
-                    list="folder-color-suggestions"
-                    value={row.color}
-                    onChange={e => onUpdateRowField(row.id, 'color', e.target.value)}
-                    placeholder={isUz ? 'Rang nomi...' : 'Цвет...'}
-                    className="px-2.5 py-1 bg-[#060f28] border border-cyan-500/40 rounded-lg text-xs font-black text-white w-36 focus:outline-none focus:border-amber-400"
-                  />
-                  <input
-                    type="text"
-                    value={row.colorCode || ''}
-                    onChange={e => onUpdateRowField(row.id, 'colorCode', e.target.value)}
-                    placeholder={isUz ? 'Artikul' : 'Артикул'}
-                    className="px-2.5 py-1 bg-[#060f28] border border-[#1e3a6e] rounded-lg text-xs font-mono text-slate-200 w-28 focus:outline-none"
-                  />
-                  <select
-                    value={row.rost || ''}
-                    onChange={e => onUpdateRowField(row.id, 'rost', e.target.value)}
-                    className="px-2 py-1 bg-[#060f28] border border-[#1e3a6e] rounded-lg text-xs text-slate-200 focus:outline-none cursor-pointer"
-                  >
-                    <option value="">{isUz ? 'Rost' : 'Рост'}</option>
-                    {ROST_OPTIONS.map(ro => (
-                      <option key={ro} value={ro}>
-                        {ro}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    value={row.month}
-                    onChange={e => onUpdateRowField(row.id, 'month', e.target.value)}
-                    className="px-2 py-1 bg-[#060f28] border border-[#1e3a6e] rounded-lg text-xs text-cyan-200 font-bold focus:outline-none cursor-pointer"
-                  >
-                    {availableMonths.map(m => (
-                      <option key={m} value={m}>
-                        {m}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    type="text"
-                    value={row.model}
-                    onChange={e => onUpdateRowField(row.id, 'model', e.target.value)}
-                    placeholder={isUz ? 'Model' : 'Модель'}
-                    className="px-2.5 py-1 bg-[#060f28] border border-[#1e3a6e] rounded-lg text-xs text-slate-200 w-40 focus:outline-none"
-                  />
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  {/* Preset selector */}
-                  <div className="flex items-center gap-1">
-                    <Ruler className="w-3.5 h-3.5 text-amber-400" />
+            return (
+              <div
+                key={`fld-row-${row.id}`}
+                className="bg-[#0b1838]/95 border border-[#1e3a6e] rounded-2xl p-4 shadow-xl space-y-3"
+              >
+                {/* Color Header + Meta Inputs + Individual Color PDF */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#1e3a6e]/80">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-mono font-black text-amber-300 px-2 py-0.5 bg-[#060f28] rounded border border-[#1e3a6e]">
+                      #{idx + 1}
+                    </span>
+                    <input
+                      type="text"
+                      list="folder-color-suggestions"
+                      value={row.color}
+                      onChange={e => onUpdateRowField(row.id, 'color', e.target.value)}
+                      placeholder={isUz ? 'Rang nomi...' : 'Цвет...'}
+                      className="px-2.5 py-1 bg-[#060f28] border border-cyan-500/40 rounded-lg text-xs font-black text-white w-36 focus:outline-none focus:border-amber-400"
+                    />
+                    <input
+                      type="text"
+                      value={row.colorCode || ''}
+                      onChange={e => onUpdateRowField(row.id, 'colorCode', e.target.value)}
+                      placeholder={isUz ? 'Artikul' : 'Артикул'}
+                      className="px-2.5 py-1 bg-[#060f28] border border-[#1e3a6e] rounded-lg text-xs font-mono text-slate-200 w-28 focus:outline-none"
+                    />
                     <select
-                      value={mat?.presetId || 'custom'}
-                      onChange={e => {
-                        const val = e.target.value;
-                        if (val !== 'custom') {
-                          onChangeSizePreset(row.id, val as Exclude<SizePresetId, 'custom'>);
-                        }
-                      }}
-                      className="px-2 py-1 bg-[#060f28] border border-[#1e3a6e] rounded-lg text-[11px] font-bold text-amber-200 focus:outline-none cursor-pointer"
+                      value={row.rost || ''}
+                      onChange={e => onUpdateRowField(row.id, 'rost', e.target.value)}
+                      className="px-2 py-1 bg-[#060f28] border border-[#1e3a6e] rounded-lg text-xs text-slate-200 focus:outline-none cursor-pointer"
                     >
-                      {Object.entries(SIZE_PRESETS).map(([k, p]) => (
-                        <option key={k} value={k}>
-                          {p.shortLabel}
+                      <option value="">{isUz ? 'Rost' : 'Рост'}</option>
+                      {ROST_OPTIONS.map(ro => (
+                        <option key={ro} value={ro}>
+                          {ro}
                         </option>
                       ))}
-                      <option value="custom">Custom</option>
                     </select>
+                    <input
+                      type="text"
+                      list="folder-months-suggestions"
+                      value={row.month}
+                      onChange={e => onUpdateRowField(row.id, 'month', e.target.value)}
+                      onBlur={e => {
+                        const formatted = e.target.value.trim() ? formatMonthLabel(e.target.value) : '';
+                        if (formatted !== row.month) {
+                          onUpdateRowField(row.id, 'month', formatted);
+                        }
+                      }}
+                      placeholder="01/27"
+                      className="px-2 py-1 bg-[#060f28] border border-[#1e3a6e] rounded-lg text-xs text-cyan-200 font-bold w-32 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+                    />
+                    <input
+                      type="text"
+                      value={row.model}
+                      onChange={e => onUpdateRowField(row.id, 'model', e.target.value)}
+                      placeholder={isUz ? 'Model' : 'Модель'}
+                      className="px-2.5 py-1 bg-[#060f28] border border-[#1e3a6e] rounded-lg text-xs text-slate-200 w-40 focus:outline-none"
+                    />
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleExportFolderReportPdf(
-                        [row],
-                        `${row.orderNo} — ${row.color || (isUz ? 'Rangsiz' : 'Без цвета')}`,
-                        `Zakaz_${row.orderNo}_${row.color || 'color'}_${new Date().toISOString().split('T')[0]}.pdf`
-                      )
-                    }
-                    className="px-2.5 py-1 bg-rose-600/90 hover:bg-rose-500 text-white rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
-                    title={isUz ? 'Faqat shu rang bo‘yicha PDF' : 'PDF только по этому цвету'}
-                  >
-                    <FileText className="w-3 h-3" />
-                    <span>{isUz ? 'Rang PDF' : 'PDF цвета'}</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-center gap-1">
+                      <Ruler className="w-3.5 h-3.5 text-amber-400" />
+                      <select
+                        value={mat?.presetId || 'custom'}
+                        onChange={e => {
+                          const val = e.target.value;
+                          if (val !== 'custom') {
+                            onChangeSizePreset(row.id, val as Exclude<SizePresetId, 'custom'>);
+                          }
+                        }}
+                        className="px-2 py-1 bg-[#060f28] border border-[#1e3a6e] rounded-lg text-[11px] font-bold text-amber-200 focus:outline-none cursor-pointer"
+                      >
+                        {Object.entries(SIZE_PRESETS).map(([k, p]) => (
+                          <option key={k} value={k}>
+                            {p.shortLabel}
+                          </option>
+                        ))}
+                        <option value="custom">Custom</option>
+                      </select>
+                    </div>
 
-                  <button
-                    type="button"
-                    onClick={() => onRequestDeleteRow(row)}
-                    className="px-2.5 py-1 bg-rose-950/90 hover:bg-rose-600 text-rose-200 hover:text-white border border-rose-500/40 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
-                    title={isUz ? "Shu rangni o'chirish" : 'Удалить этот цвет'}
-                  >
-                    <Trash2 className="w-3 h-3" />
-                    <span>{isUz ? "Rangni o'chirish" : 'Удалить цвет'}</span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleExportFolderReportPdf(
+                          [row],
+                          `${row.orderNo} — ${row.color || (isUz ? 'Rangsiz' : 'Без цвета')}`,
+                          `Zakaz_${row.orderNo}_${row.color || 'color'}_${new Date().toISOString().split('T')[0]}.pdf`
+                        )
+                      }
+                      className="px-2.5 py-1 bg-rose-600/90 hover:bg-rose-500 text-white rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <FileText className="w-3 h-3" />
+                      <span>{isUz ? 'Rang PDF' : 'PDF цвета'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onRequestDeleteRow(row)}
+                      className="px-2.5 py-1 bg-rose-950/90 hover:bg-rose-600 text-rose-200 hover:text-white border border-rose-500/40 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>{isUz ? "Rangni o'chirish" : 'Удалить цвет'}</span>
+                    </button>
+                  </div>
                 </div>
-              </div>
 
-              {/* Editable Size Matrix Grid for this Color */}
-              <div className="overflow-x-auto bg-[#060f28] rounded-xl border border-[#1e3a6e]">
-                <table className="w-full border-collapse text-xs">
-                  <thead>
-                    <tr className="bg-[#0d1f47] text-cyan-200 border-b border-[#1e3a6e]">
-                      <th className="py-2 px-3 text-left font-black min-w-[125px]">
-                        {isUz ? 'Bosqich' : 'Этап'}
-                      </th>
-                      {sizes.map(sz => (
-                        <th key={`fh-${row.id}-${sz}`} className="py-2 px-1.5 text-center font-mono text-amber-300 min-w-[60px]">
-                          {sz}
+                {/* Editable Size Matrix Grid for this Color */}
+                <div className="overflow-x-auto bg-[#060f28] rounded-xl border border-[#1e3a6e]">
+                  <table className="w-full border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-[#0d1f47] text-cyan-200 border-b border-[#1e3a6e]">
+                        <th className="py-2 px-3 text-left font-black min-w-[125px]">
+                          {isUz ? 'Bosqich' : 'Этап'}
                         </th>
-                      ))}
-                      <th className="py-2 px-2 text-center bg-[#091636] min-w-[90px]">
-                        <div className="flex items-center gap-1 justify-center">
-                          <input
-                            type="text"
-                            value={customSizeInputs[row.id] || ''}
-                            onChange={e => setCustomSizeInputs(prev => ({ ...prev, [row.id]: e.target.value }))}
-                            onKeyDown={e => {
-                              if (e.key === 'Enter' && (customSizeInputs[row.id] || '').trim()) {
-                                onAddSizeColumn(row.id, customSizeInputs[row.id].trim());
-                                setCustomSizeInputs(prev => ({ ...prev, [row.id]: '' }));
-                              }
-                            }}
-                            placeholder={isUz ? '+ razmer' : '+ размер'}
-                            className="w-14 px-1 py-0.5 bg-[#060f28] border border-slate-700 rounded text-[10px] text-white text-center"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if ((customSizeInputs[row.id] || '').trim()) {
-                                onAddSizeColumn(row.id, customSizeInputs[row.id].trim());
-                                setCustomSizeInputs(prev => ({ ...prev, [row.id]: '' }));
-                              }
-                            }}
-                            className="p-0.5 bg-amber-400 text-slate-950 rounded font-black text-[10px] cursor-pointer"
-                          >
-                            +
-                          </button>
-                        </div>
-                      </th>
-                      <th className="py-2 px-3 text-right font-black bg-[#122658] text-white min-w-[78px]">
-                        {isUz ? 'JAMI' : 'ВСЕГО'}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="font-mono tabular-nums divide-y divide-[#1a2f5d]/70">
-                    {activeStages.map(st => {
-                      let sum = 0;
-                      sizes.forEach(sz => {
-                        sum += Number(mat?.values?.[sz]?.[st.key]) || 0;
-                      });
-                      return (
-                        <tr key={`fr-${row.id}-${st.key}`} className="hover:bg-[#0d1f47]/60">
-                          <td className={`py-1.5 px-3 font-sans font-bold ${st.tone}`}>
-                            {isUz ? st.uz : st.ru}
-                          </td>
-                          {sizes.map(sz => {
-                            const val = Number(mat?.values?.[sz]?.[st.key]) || 0;
-                            return (
-                              <td key={`fc-${row.id}-${st.key}-${sz}`} className="p-1">
-                                <input
-                                  type="number"
-                                  min={0}
-                                  value={val === 0 ? '' : val}
-                                  placeholder="0"
-                                  onChange={e => onUpdateSizeCell(row.id, sz, st.key, e.target.value)}
-                                  className="w-full px-1.5 py-1 bg-[#0b1838] focus:bg-[#132554] border border-[#1e3a6e]/80 focus:border-amber-400 rounded text-right text-white font-mono text-xs focus:outline-none"
-                                />
-                              </td>
-                            );
-                          })}
-                          <td className="p-1"></td>
-                          <td className="py-1.5 px-3 text-right font-black text-amber-300 bg-[#0d1f47]/60">
-                            {fmtInt(sum)}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                        {sizes.map(sz => (
+                          <th key={`fh-${row.id}-${sz}`} className="py-2 px-1.5 text-center font-mono text-amber-300 min-w-[60px]">
+                            {sz}
+                          </th>
+                        ))}
+                        <th className="py-2 px-2 text-center bg-[#091636] min-w-[90px]">
+                          <div className="flex items-center gap-1 justify-center">
+                            <input
+                              type="text"
+                              value={customSizeInputs[row.id] || ''}
+                              onChange={e => setCustomSizeInputs(prev => ({ ...prev, [row.id]: e.target.value }))}
+                              onKeyDown={e => {
+                                if (e.key === 'Enter' && (customSizeInputs[row.id] || '').trim()) {
+                                  onAddSizeColumn(row.id, customSizeInputs[row.id].trim());
+                                  setCustomSizeInputs(prev => ({ ...prev, [row.id]: '' }));
+                                }
+                              }}
+                              placeholder={isUz ? '+ razmer' : '+ размер'}
+                              className="w-14 px-1 py-0.5 bg-[#060f28] border border-slate-700 rounded text-[10px] text-white text-center"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if ((customSizeInputs[row.id] || '').trim()) {
+                                  onAddSizeColumn(row.id, customSizeInputs[row.id].trim());
+                                  setCustomSizeInputs(prev => ({ ...prev, [row.id]: '' }));
+                                }
+                              }}
+                              className="p-0.5 bg-amber-400 text-slate-950 rounded font-black text-[10px] cursor-pointer"
+                            >
+                              +
+                            </button>
+                          </div>
+                        </th>
+                        <th className="py-2 px-3 text-right font-black bg-[#122658] text-white min-w-[78px]">
+                          {isUz ? 'JAMI' : 'ВСЕГО'}
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="font-mono tabular-nums divide-y divide-[#1a2f5d]/70">
+                      {activeStages.map(st => {
+                        let sum = 0;
+                        sizes.forEach(sz => {
+                          sum += Number(mat?.values?.[sz]?.[st.key]) || 0;
+                        });
+                        return (
+                          <tr key={`fr-${row.id}-${st.key}`} className="hover:bg-[#0d1f47]/60">
+                            <td className={`py-1.5 px-3 font-sans font-bold ${st.tone}`}>
+                              {isUz ? st.uz : st.ru}
+                            </td>
+                            {sizes.map(sz => {
+                              const val = Number(mat?.values?.[sz]?.[st.key]) || 0;
+                              return (
+                                <td key={`fc-${row.id}-${st.key}-${sz}`} className="p-1">
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    value={val === 0 ? '' : val}
+                                    placeholder="0"
+                                    onChange={e => onUpdateSizeCell(row.id, sz, st.key, e.target.value)}
+                                    className="w-full px-1.5 py-1 bg-[#0b1838] focus:bg-[#132554] border border-[#1e3a6e]/80 focus:border-amber-400 rounded text-right text-white font-mono text-xs focus:outline-none"
+                                  />
+                                </td>
+                              );
+                            })}
+                            <td className="p-1"></td>
+                            <td className="py-1.5 px-3 text-right font-black text-amber-300 bg-[#0d1f47]/60">
+                              {fmtInt(sum)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
 
-              {/* Bottom Bar per Color: Brak + Shipped + Differences + Primechaniya */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start pt-1">
-                <div className="lg:col-span-4 grid grid-cols-3 gap-2">
-                  <div className="bg-[#060f28] border border-rose-500/40 rounded-xl p-2">
-                    <label className="text-[10px] font-bold text-rose-300 block mb-1">
-                      {isUz ? 'Brak (dona)' : 'Брак (шт)'}
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={row.qtyDefect === 0 ? '' : row.qtyDefect}
-                      placeholder="0"
-                      onChange={e => onUpdateDefect(row.id, e.target.value)}
-                      className="w-full px-2 py-1 bg-[#0b1838] border border-rose-500/30 rounded text-right font-mono font-black text-rose-300 text-xs focus:outline-none focus:border-rose-400"
-                    />
-                  </div>
-                  <div className="bg-[#060f28] border border-amber-500/40 rounded-xl p-2">
-                    <label className="text-[10px] font-bold text-amber-300 block mb-1">
-                      {isUz ? "Jo'natildi (dona)" : 'Отгружено (шт)'}
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={row.qtyShipped === 0 ? '' : row.qtyShipped}
-                      placeholder="0"
-                      onChange={e => onUpdateRowField(row.id, 'qtyShipped', e.target.value)}
-                      className="w-full px-2 py-1 bg-[#0b1838] border border-amber-500/30 rounded text-right font-mono font-black text-amber-300 text-xs focus:outline-none focus:border-amber-400"
-                    />
-                  </div>
-                  <div className="bg-[#060f28] border border-purple-500/40 rounded-xl p-2">
-                    <span className="text-[10px] font-bold text-purple-300 block mb-1">
-                      {isUz ? "Ombor qoldig'i" : 'Остаток склад'}
-                    </span>
-                    <div className="font-mono font-black text-sm text-white text-right pt-0.5 tabular-nums">
-                      {fmtInt(row.qtyStock)}
+                {/* Bottom Bar per Color */}
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start pt-1">
+                  <div className="lg:col-span-4 grid grid-cols-3 gap-2">
+                    <div className="bg-[#060f28] border border-rose-500/40 rounded-xl p-2">
+                      <label className="text-[10px] font-bold text-rose-300 block mb-1">
+                        {isUz ? 'Brak (dona)' : 'Брак (шт)'}
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={row.qtyDefect === 0 ? '' : row.qtyDefect}
+                        placeholder="0"
+                        onChange={e => onUpdateDefect(row.id, e.target.value)}
+                        className="w-full px-2 py-1 bg-[#0b1838] border border-rose-500/30 rounded text-right font-mono font-black text-rose-300 text-xs focus:outline-none focus:border-rose-400"
+                      />
+                    </div>
+                    <div className="bg-[#060f28] border border-amber-500/40 rounded-xl p-2">
+                      <label className="text-[10px] font-bold text-amber-300 block mb-1">
+                        {isUz ? "Jo'natildi (dona)" : 'Отгружено (шт)'}
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={row.qtyShipped === 0 ? '' : row.qtyShipped}
+                        placeholder="0"
+                        onChange={e => onUpdateRowField(row.id, 'qtyShipped', e.target.value)}
+                        className="w-full px-2 py-1 bg-[#0b1838] border border-amber-500/30 rounded text-right font-mono font-black text-amber-300 text-xs focus:outline-none focus:border-amber-400"
+                      />
+                    </div>
+                    <div className="bg-[#060f28] border border-purple-500/40 rounded-xl p-2">
+                      <span className="text-[10px] font-bold text-purple-300 block mb-1">
+                        {isUz ? "Ombor qoldig'i" : 'Остаток склад'}
+                      </span>
+                      <div className="font-mono font-black text-sm text-white text-right pt-0.5 tabular-nums">
+                        {fmtInt(row.qtyStock)}
+                      </div>
                     </div>
                   </div>
-                </div>
 
-                {/* Live Stage Differences Strip */}
-                <div className="lg:col-span-4 grid grid-cols-2 gap-1.5 text-[11px] bg-[#060f28] border border-[#1e3a6e] rounded-xl p-2 font-mono tabular-nums">
-                  <div className="flex items-center justify-between gap-1 px-1.5 py-0.5 rounded bg-[#0b1838]">
-                    <span className="text-slate-300 font-sans">{isUz ? 'Kroy−Taqs:' : 'Крой−Разд:'}</span>
-                    <strong className={diffCutDist < 0 ? 'text-rose-400' : 'text-sky-300'}>{fmtInt(diffCutDist)}</strong>
+                  <div className="lg:col-span-4 grid grid-cols-2 gap-1.5 text-[11px] bg-[#060f28] border border-[#1e3a6e] rounded-xl p-2 font-mono tabular-nums">
+                    <div className="flex items-center justify-between gap-1 px-1.5 py-0.5 rounded bg-[#0b1838]">
+                      <span className="text-slate-300 font-sans">{isUz ? 'Kroy−Taqs:' : 'Крой−Разд:'}</span>
+                      <strong className={diffCutDist < 0 ? 'text-rose-400' : 'text-sky-300'}>{fmtInt(diffCutDist)}</strong>
+                    </div>
+                    <div className="flex items-center justify-between gap-1 px-1.5 py-0.5 rounded bg-[#0b1838]">
+                      <span className="text-slate-300 font-sans">{isUz ? 'Taqs−Tik:' : 'Разд−Пош:'}</span>
+                      <strong className={diffDistSew < 0 ? 'text-rose-400' : 'text-teal-300'}>{fmtInt(diffDistSew)}</strong>
+                    </div>
+                    <div className="flex items-center justify-between gap-1 px-1.5 py-0.5 rounded bg-[#0b1838]">
+                      <span className="text-slate-300 font-sans">{isUz ? 'Tik−Qad(1s):' : 'Пош−Уп(1с):'}</span>
+                      <strong className={diffSewPack1 < 0 ? 'text-rose-400' : 'text-emerald-300'}>{fmtInt(diffSewPack1)}</strong>
+                    </div>
+                    <div className="flex items-center justify-between gap-1 px-1.5 py-0.5 rounded bg-[#0b1838]">
+                      <span className="text-slate-300 font-sans">{isUz ? 'Tik−(1s+Br):' : 'Пош−(1с+Бр):'}</span>
+                      <strong className={diffSewTotal < 0 ? 'text-rose-400' : 'text-amber-300'}>{fmtInt(diffSewTotal)}</strong>
+                    </div>
                   </div>
-                  <div className="flex items-center justify-between gap-1 px-1.5 py-0.5 rounded bg-[#0b1838]">
-                    <span className="text-slate-300 font-sans">{isUz ? 'Taqs−Tik:' : 'Разд−Пош:'}</span>
-                    <strong className={diffDistSew < 0 ? 'text-rose-400' : 'text-teal-300'}>{fmtInt(diffDistSew)}</strong>
-                  </div>
-                  <div className="flex items-center justify-between gap-1 px-1.5 py-0.5 rounded bg-[#0b1838]">
-                    <span className="text-slate-300 font-sans">{isUz ? 'Tik−Qad(1s):' : 'Пош−Уп(1с):'}</span>
-                    <strong className={diffSewPack1 < 0 ? 'text-rose-400' : 'text-emerald-300'}>{fmtInt(diffSewPack1)}</strong>
-                  </div>
-                  <div className="flex items-center justify-between gap-1 px-1.5 py-0.5 rounded bg-[#0b1838]">
-                    <span className="text-slate-300 font-sans">{isUz ? 'Tik−(1s+Br):' : 'Пош−(1с+Бр):'}</span>
-                    <strong className={diffSewTotal < 0 ? 'text-rose-400' : 'text-amber-300'}>{fmtInt(diffSewTotal)}</strong>
-                  </div>
-                </div>
 
-                {/* Primechaniya / Notes */}
-                <div className="lg:col-span-4 bg-[#060f28] border border-[#1e3a6e] rounded-xl p-2">
-                  <label className="text-[10px] font-bold text-cyan-300 flex items-center gap-1 mb-1">
-                    <MessageSquare className="w-3 h-3" />
-                    <span>{isUz ? 'Izoh' : 'Примечание'}</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={row.notes || ''}
-                    onChange={e => onUpdateRowField(row.id, 'notes', e.target.value)}
-                    placeholder={isUz ? "O'zgarishlar haqida izoh yozing..." : 'Комментарий по изменениям...'}
-                    className="w-full px-2.5 py-1 bg-[#0b1838] border border-[#1e3a6e] rounded text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
-                  />
+                  <div className="lg:col-span-4 bg-[#060f28] border border-[#1e3a6e] rounded-xl p-2">
+                    <label className="text-[10px] font-bold text-cyan-300 flex items-center gap-1 mb-1">
+                      <MessageSquare className="w-3 h-3" />
+                      <span>{isUz ? 'Izoh' : 'Примечание'}</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={row.notes || ''}
+                      onChange={e => onUpdateRowField(row.id, 'notes', e.target.value)}
+                      placeholder={isUz ? "O'zgarishlar haqida izoh yozing..." : 'Комментарий по изменениям...'}
+                      className="w-full px-2.5 py-1 bg-[#0b1838] border border-[#1e3a6e] rounded text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+                    />
+                  </div>
                 </div>
               </div>
-            </div>
-          );
-        })}
+            );
+          })}
 
-        <datalist id="folder-color-suggestions">
-          {COMMON_COLORS.map(c => (
-            <option key={c} value={c} />
-          ))}
-        </datalist>
-      </div>
+          <datalist id="folder-color-suggestions">
+            {COMMON_COLORS.map(c => (
+              <option key={c} value={c} />
+            ))}
+          </datalist>
+          <datalist id="folder-months-suggestions">
+            {availableMonths.map(m => (
+              <option key={m} value={m} />
+            ))}
+          </datalist>
+        </div>
+      )}
     </div>
   );
 }

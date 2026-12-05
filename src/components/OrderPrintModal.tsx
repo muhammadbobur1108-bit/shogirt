@@ -18,6 +18,7 @@ import {
   DEFAULT_MONTHS,
   getEffectiveDisplaySizes
 } from '../lib/ordersSizeStore';
+import { getBoldPdfTableStyles } from '../lib/pdfTableTheme';
 
 export type PrintFormatMode = 'a4_landscape' | 'a4_portrait' | 'thermal_80' | 'thermal_58';
 export type PrintScopeMode = 'single_variant' | 'all_variants';
@@ -638,22 +639,22 @@ export const OrderPrintModal: React.FC<OrderPrintModalProps> = ({
                 ]
           ];
 
+          const thTheme = getBoldPdfTableStyles(fontName, {
+            compact: true,
+            halign: 'center',
+            bodyFontSize: format === 'thermal_80' ? 7.6 : 6.4,
+            headFontSize: format === 'thermal_80' ? 7.8 : 6.6,
+            cellPadding: 1.0,
+            headBg: [15, 23, 42]
+          });
           autoTable(doc, {
             startY: y,
             head,
             body,
             theme: 'grid',
             margin: { left: margin, right: margin },
-            styles: {
-              font: fontName,
-              fontSize: format === 'thermal_80' ? 6.8 : 5.6,
-              cellPadding: 0.9,
-              halign: 'center',
-              textColor: [0, 0, 0],
-              lineColor: [0, 0, 0],
-              lineWidth: 0.2
-            },
-            headStyles: { fillColor: [240, 240, 240], textColor: [0, 0, 0], fontStyle: 'bold' }
+            styles: { ...thTheme.styles, textColor: [0, 0, 0], lineColor: [0, 0, 0] },
+            headStyles: thTheme.headStyles
           });
 
           const thStatsParts: string[] = [`Крой%: ${v.totals.cutPct.toFixed(1)}%`];
@@ -671,18 +672,20 @@ export const OrderPrintModal: React.FC<OrderPrintModalProps> = ({
         const margin = 10;
         let y = 13;
         doc.setFont(fontName, 'bold');
-        doc.setFontSize(13);
+        doc.setFontSize(14);
+        doc.setTextColor(15, 23, 42);
         doc.text(`CHUST TEXTILE — ЗАКАЗ-НАРЯД № ${activeRow.orderNo}`, margin, y);
-        y += 5.5;
-        doc.setFont(fontName, 'normal');
-        doc.setFontSize(8.5);
+        y += 6;
+        doc.setFont(fontName, 'bold');
+        doc.setFontSize(9.5);
+        doc.setTextColor(30, 41, 59);
         const headerPdfParts: string[] = [];
         if ((activeRow.brand || '').trim()) headerPdfParts.push(`Бренд: ${activeRow.brand}`);
         if ((activeRow.model || '').trim()) headerPdfParts.push(`Модель: ${activeRow.model}`);
         if ((activeRow.month || '').trim()) headerPdfParts.push(`Месяц: ${activeRow.month}`);
         headerPdfParts.push(`Дата: ${printedTimestamp}`);
         doc.text(headerPdfParts.join('   |   '), margin, y);
-        y += 5;
+        y += 6;
 
         const maxCols = format === 'a4_portrait' ? 10 : 18;
         for (const v of variantsData) {
@@ -715,21 +718,21 @@ export const OrderPrintModal: React.FC<OrderPrintModalProps> = ({
               ['Закр. %', ...szChunk.map(s => formatPct(v.matrix.values[s]?.pack || 0, v.matrix.values[s]?.order || 0)), `${v.totals.closePct.toFixed(1)}%`]
             ];
 
+            const a4Theme = getBoldPdfTableStyles(fontName, {
+              halign: 'center',
+              bodyFontSize: format === 'a4_portrait' ? 8.6 : 9.2,
+              headFontSize: format === 'a4_portrait' ? 8.8 : 9.5,
+              cellPadding: 1.8
+            });
             autoTable(doc, {
               startY: y,
               head,
               body,
               theme: 'grid',
               margin: { left: margin, right: margin },
-              styles: {
-                font: fontName,
-                fontSize: format === 'a4_portrait' ? 7.5 : 8,
-                halign: 'center',
-                textColor: [15, 23, 42],
-                lineColor: [51, 65, 85],
-                lineWidth: 0.25
-              },
-              headStyles: { fillColor: [248, 203, 173], textColor: [15, 23, 42], fontStyle: 'bold' }
+              styles: a4Theme.styles,
+              headStyles: a4Theme.headStyles,
+              alternateRowStyles: a4Theme.alternateRowStyles
             });
             y = ((doc as any).lastAutoTable?.finalY || y + 35) + 4;
           }
@@ -759,14 +762,15 @@ export const OrderPrintModal: React.FC<OrderPrintModalProps> = ({
             ...(v.totals.stock > 0 ? [String(v.totals.stock)] : [])
           ];
 
+          const sumTheme = getBoldPdfTableStyles(fontName, { halign: 'center', bodyFontSize: 9.0, headFontSize: 9.2, cellPadding: 1.8 });
           autoTable(doc, {
             startY: y,
             head: [pdfSumHead],
             body: [pdfSumBody],
             theme: 'grid',
             margin: { left: margin, right: margin },
-            styles: { font: fontName, fontSize: 7.5, halign: 'center', fontStyle: 'bold' },
-            headStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42] }
+            styles: sumTheme.styles,
+            headStyles: sumTheme.headStyles
           });
           y = ((doc as any).lastAutoTable?.finalY || y + 14) + 7;
         }

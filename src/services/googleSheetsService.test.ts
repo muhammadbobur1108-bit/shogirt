@@ -3,6 +3,7 @@ import {
   TEX_SHEETS_SYNCED_EVENT,
   analyzeSheetHeaders,
   buildErpSheetExportMatrix,
+  buildFiveStageExcelExportMatrix,
   detectStageFromTabTitle,
   extractSpreadsheetId,
   importSheetRowsIntoErpStore,
@@ -21,7 +22,9 @@ import {
   FactoryLedgerRow,
   STORAGE_MATRICES_KEY,
   STORAGE_ROWS_KEY,
+  TEX_ORDERS_DRAFT_UPDATED_EVENT,
   TEX_ORDERS_UPDATED_EVENT,
+  loadOrdersDraft,
 } from '../lib/ordersSizeStore';
 
 function installMockStorage() {
@@ -501,6 +504,57 @@ describe('googleSheetsService', () => {
     expect(dispatchedEvents.filter((e) => e === TEX_ORDERS_UPDATED_EVENT).length).toBeGreaterThan(
       prevEventCount
     );
+  });
+
+  it('writes to browser draft without touching committed database when saveTarget is draft, and builds 5-stage export matrix', () => {
+    const store = installMockStorage();
+    const dispatchedEvents: string[] = [];
+    vi.stubGlobal('window', {
+      dispatchEvent: (ev: Event) => {
+        dispatchedEvents.push(ev.type);
+        return true;
+      },
+    });
+    vi.stubGlobal('CustomEvent', class {
+      type: string;
+      constructor(type: string) {
+        this.type = type;
+      }
+    });
+
+    const sheet = [
+      ['Oy', 'Brend', 'Zakaz№', 'Model', 'Rang', 'S', 'M'],
+      ['', 'Gloria', 'MOS-777', 'Polo Shirt', 'Oq', '50', '70'],
+    ];
+    const analysis = analyzeSheetHeaders(sheet);
+    const parsed = parseSheetRowsToErpOrders({
+      values: sheet,
+      headerRowIndex: analysis.headerRowIndex,
+      mapping: analysis.mapping,
+      sizeColumns: analysis.sizeColumns,
+      existingRows: [],
+      lang: 'uz',
+    });
+
+    expect(parsed[0].row.month).toBe('');
+    const summary = importSheetRowsIntoErpStore(parsed, 'replace_all', undefined, {
+      saveTarget: 'draft',
+    });
+
+    expect(summary.createdCount).toBe(1);
+    expect(store.get(STORAGE_ROWS_KEY)).toBeUndefined();
+    expect(store.get(STORAGE_MATRICES_KEY)).toBeUndefined();
+    expect(dispatchedEvents).toContain(TEX_ORDERS_DRAFT_UPDATED_EVENT);
+
+    const draft = loadOrdersDraft();
+    expect(draft.hasDraft).toBe(true);
+    expect(draft.rows).toHaveLength(1);
+    expect(draft.rows[0].orderNo).toBe('MOS-777');
+
+    const { aoa } = buildFiveStageExcelExportMatrix(draft.rows, draft.matrices, 'ru');
+    expect(aoa.length).toBe(6); // 1 header + 5 stages for 1 order
+    expect(aoa[1]).toContain('Заказ');
+    expect(aoa[5]).toContain('Упаковка');
   });
 });
 

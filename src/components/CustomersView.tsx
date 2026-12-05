@@ -233,12 +233,12 @@ export default function CustomersView({ customers, onAddCustomer, onDeleteCustom
     <div className="space-y-6" id="customers-view-module">
       
       {/* Header Panel */}
-      <div className="bg-white p-5 rounded-xl border border-gray-100 shadow-xs flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+      <div className="bg-slate-900/90 backdrop-blur-md p-5 rounded-xl border border-slate-700/80 shadow-xl flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
-          <h3 className="font-extrabold text-gray-900 text-lg uppercase tracking-tight flex items-center">
-            <Users className="w-5 h-5 mr-2 text-indigo-600" /> {cT.title}
+          <h3 className="font-extrabold text-white text-lg uppercase tracking-tight flex items-center">
+            <Users className="w-5 h-5 mr-2 text-indigo-400" /> {cT.title}
           </h3>
-          <p className="text-xs text-gray-500 mt-1">{cT.sub}</p>
+          <p className="text-xs text-slate-400 mt-1">{cT.sub}</p>
         </div>
         
         <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
@@ -252,7 +252,7 @@ export default function CustomersView({ customers, onAddCustomer, onDeleteCustom
           />
           <button 
             onClick={() => fileInputRef.current?.click()}
-            className="bg-slate-800 hover:bg-slate-700 border border-slate-200 text-slate-100 font-bold text-xs px-3 py-2 rounded-xl flex items-center shadow-xs cursor-pointer gap-1.5 transition-colors"
+            className="bg-slate-800 hover:bg-slate-700 border border-slate-600/80 text-slate-100 font-bold text-xs px-3 py-2 rounded-xl flex items-center shadow-xs cursor-pointer gap-1.5 transition-colors"
           >
             <Upload className="w-3.5 h-3.5 text-indigo-400" />
             {cT.excelImport}
@@ -261,7 +261,7 @@ export default function CustomersView({ customers, onAddCustomer, onDeleteCustom
           {/* Excel Export button */}
           <button 
             onClick={handleExportExcel}
-            className="bg-slate-800 hover:bg-slate-700 border border-slate-200 text-slate-100 font-bold text-xs px-3 py-2 rounded-xl flex items-center shadow-xs cursor-pointer gap-1.5 transition-colors"
+            className="bg-slate-800 hover:bg-slate-700 border border-slate-600/80 text-slate-100 font-bold text-xs px-3 py-2 rounded-xl flex items-center shadow-xs cursor-pointer gap-1.5 transition-colors"
           >
             <Download className="w-3.5 h-3.5 text-emerald-400" />
             {cT.excelExport}
@@ -270,7 +270,7 @@ export default function CustomersView({ customers, onAddCustomer, onDeleteCustom
           {/* Print button */}
           <button 
             onClick={handlePrint}
-            className="bg-slate-800 hover:bg-slate-700 border border-slate-200 text-slate-100 font-bold text-xs px-3 py-2 rounded-xl flex items-center shadow-xs cursor-pointer gap-1.5 transition-colors"
+            className="bg-slate-800 hover:bg-slate-700 border border-slate-600/80 text-slate-100 font-bold text-xs px-3 py-2 rounded-xl flex items-center shadow-xs cursor-pointer gap-1.5 transition-colors"
           >
             <Printer className="w-3.5 h-3.5 text-sky-400" />
             {cT.printBtn}
@@ -278,7 +278,7 @@ export default function CustomersView({ customers, onAddCustomer, onDeleteCustom
 
           <button
             onClick={() => setIsAddModalOpen(true)}
-            className="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs px-4 py-2.5 rounded-lg flex items-center shadow-sm cursor-pointer justify-center transition-all hover:scale-[1.02]"
+            className="bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs px-4 py-2.5 rounded-xl flex items-center shadow-sm cursor-pointer justify-center transition-all"
           >
             <UserPlus className="w-4 h-4 mr-1.5" /> {cT.addCustomer}
           </button>
@@ -287,37 +287,37 @@ export default function CustomersView({ customers, onAddCustomer, onDeleteCustom
 
       {/* KPI Visual Row */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4" id="customers-kpi-row">
-        <div className="bg-white p-4 rounded-xl border border-gray-100 shadow-xs">
-          <span className="text-[10px] text-gray-400 font-bold uppercase tracking-wider block">{cT.totalCustomers}</span>
-          <h3 className="text-xl font-black text-gray-900 mt-1">{customers.length}</h3>
+        <div className="bg-slate-900/90 p-4 rounded-xl border border-slate-700/80 shadow-lg">
+          <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">{cT.totalCustomers}</span>
+          <h3 className="text-xl font-black text-white mt-1 tabular-nums">{customers.length}</h3>
         </div>
 
-        <div className="bg-white p-4 rounded-xl border border-gray-100 shadow-xs">
-          <span className="text-[10px] text-gray-400 font-bold uppercase tracking-wider block">{cT.totalSpent}</span>
-          <h3 className="text-xl font-black text-emerald-600 mt-1">${totalSpentAll.toLocaleString()}</h3>
+        <div className="bg-slate-900/90 p-4 rounded-xl border border-slate-700/80 shadow-lg">
+          <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">{cT.totalSpent}</span>
+          <h3 className="text-xl font-black text-emerald-400 mt-1 tabular-nums">${totalSpentAll.toLocaleString()}</h3>
         </div>
 
-        <div className="bg-white p-4 rounded-xl border border-gray-100 shadow-xs">
-          <span className="text-[10px] text-gray-400 font-bold uppercase tracking-wider block">{cT.withOrders}</span>
-          <h3 className="text-xl font-black text-indigo-600 mt-1">{customersWithOrders} <span className="text-[10px] text-gray-400 font-medium">/{customers.length}</span></h3>
+        <div className="bg-slate-900/90 p-4 rounded-xl border border-slate-700/80 shadow-lg">
+          <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">{cT.withOrders}</span>
+          <h3 className="text-xl font-black text-indigo-400 mt-1 tabular-nums">{customersWithOrders} <span className="text-[10px] text-slate-400 font-medium">/{customers.length}</span></h3>
         </div>
 
-        <div className="bg-white p-4 rounded-xl border border-gray-100 shadow-xs">
-          <span className="text-[10px] text-gray-400 font-bold uppercase tracking-wider block">{cT.corporate}</span>
-          <h3 className="text-xl font-black text-purple-600 mt-1">{corporateCount}</h3>
+        <div className="bg-slate-900/90 p-4 rounded-xl border border-slate-700/80 shadow-lg">
+          <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">{cT.corporate}</span>
+          <h3 className="text-xl font-black text-purple-400 mt-1 tabular-nums">{corporateCount}</h3>
         </div>
       </div>
 
       {/* Toolbar Filter */}
-      <div className="bg-white p-4 rounded-xl border border-gray-100 shadow-xs">
+      <div className="bg-slate-900/90 p-4 rounded-xl border border-slate-700/80 shadow-lg">
         <div className="relative w-full">
-          <Search className="absolute left-3 top-2.5 h-4 w-4 text-gray-400" />
+          <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
           <input 
             type="text"
             placeholder={cT.searchPlaceholder}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-9 pr-4 py-2 text-xs border border-gray-200 rounded-lg focus:outline-hidden focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500/20"
+            className="w-full pl-9 pr-4 py-2 text-xs bg-slate-950 text-white placeholder:text-slate-500 border border-slate-700 rounded-lg focus:outline-hidden focus:border-cyan-400"
           />
         </div>
       </div>
@@ -325,19 +325,19 @@ export default function CustomersView({ customers, onAddCustomer, onDeleteCustom
       {/* Grid List */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4" id="customers-grid">
         {filteredCustomers.map(customer => (
-          <div key={customer.id} className="bg-white p-5 rounded-xl border border-gray-150 shadow-xs space-y-4 hover:shadow-md hover:border-indigo-200 transition-all duration-200 flex flex-col justify-between">
+          <div key={customer.id} className="bg-slate-900/90 p-5 rounded-xl border border-slate-700/80 shadow-xl space-y-4 hover:border-indigo-500/50 transition-all duration-200 flex flex-col justify-between">
             
             <div className="space-y-3">
               {/* Customer identity details */}
               <div className="flex items-start justify-between">
                 <div className="space-y-1">
-                  <h4 className="text-xs font-black text-gray-900 leading-snug">{customer.name}</h4>
-                  <p className="text-[11px] text-gray-500 flex items-center gap-1.5">
-                    <Building className="w-3.5 h-3.5 shrink-0 text-gray-400" /> {customer.company}
+                  <h4 className="text-xs font-black text-white leading-snug">{customer.name}</h4>
+                  <p className="text-[11px] text-slate-400 flex items-center gap-1.5">
+                    <Building className="w-3.5 h-3.5 shrink-0 text-slate-500" /> {customer.company}
                   </p>
                 </div>
                 <div className="flex items-center space-x-1.5 shrink-0">
-                  <span className="w-9 h-9 rounded-full bg-indigo-50 text-indigo-600 flex items-center justify-center font-black text-xs border border-indigo-100 shadow-xs">
+                  <span className="w-9 h-9 rounded-full bg-indigo-500/20 text-indigo-300 flex items-center justify-center font-black text-xs border border-indigo-500/30 shadow-xs">
                     {customer.name.slice(0, 2).toUpperCase()}
                   </span>
                   {currentUser?.role === 'super_admin' && onDeleteCustomer && (
@@ -347,7 +347,7 @@ export default function CustomersView({ customers, onAddCustomer, onDeleteCustom
                         setDeletePasswordError('');
                         setCustomerToDelete(customer);
                       }}
-                      className="w-8 h-8 rounded-full bg-rose-50 text-rose-600 hover:bg-rose-100 hover:text-rose-700 flex items-center justify-center border border-rose-100 shadow-xs cursor-pointer transition-colors"
+                      className="w-8 h-8 rounded-full bg-rose-500/15 text-rose-300 hover:bg-rose-600 hover:text-white flex items-center justify-center border border-rose-500/30 shadow-xs cursor-pointer transition-colors"
                       title={lang === 'uz' ? "O'chirish" : 'Удалить'}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -357,13 +357,13 @@ export default function CustomersView({ customers, onAddCustomer, onDeleteCustom
               </div>
 
               {/* Contact numbers */}
-              <div className="space-y-2 border-t border-b border-gray-50 py-3 text-[11px]">
-                <p className="text-gray-600 flex items-center gap-2">
-                  <Phone className="w-3.5 h-3.5 text-gray-400 shrink-0" /> <span className="font-semibold">{customer.phone}</span>
+              <div className="space-y-2 border-t border-b border-slate-800 py-3 text-[11px]">
+                <p className="text-slate-300 flex items-center gap-2">
+                  <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" /> <span className="font-semibold">{customer.phone}</span>
                 </p>
                 {customer.email && (
-                  <p className="text-gray-600 flex items-center gap-2">
-                    <Mail className="w-3.5 h-3.5 text-gray-400 shrink-0" /> <span className="truncate">{customer.email}</span>
+                  <p className="text-slate-300 flex items-center gap-2">
+                    <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" /> <span className="truncate">{customer.email}</span>
                   </p>
                 )}
               </div>
@@ -371,17 +371,17 @@ export default function CustomersView({ customers, onAddCustomer, onDeleteCustom
 
             {/* Financial & Order Counts */}
             <div className="grid grid-cols-2 gap-2 text-center pt-1">
-              <div className="bg-slate-50 p-2.5 rounded-lg border border-gray-100">
-                <span className="text-[9px] text-gray-400 font-bold block uppercase tracking-wide">{t.orders}</span>
-                <span className="text-xs font-black text-indigo-950 flex items-center justify-center mt-0.5">
-                  <ShoppingBag className="w-3.5 h-3.5 mr-1 text-indigo-500" /> {customer.totalOrders} {t.pcs}
+              <div className="bg-slate-950 p-2.5 rounded-lg border border-slate-800">
+                <span className="text-[9px] text-slate-400 font-bold block uppercase tracking-wide">{t.orders}</span>
+                <span className="text-xs font-black text-indigo-300 flex items-center justify-center mt-0.5 tabular-nums">
+                  <ShoppingBag className="w-3.5 h-3.5 mr-1 text-indigo-400" /> {customer.totalOrders} {t.pcs}
                 </span>
               </div>
               
-              <div className="bg-slate-50 p-2.5 rounded-lg border border-gray-100">
-                <span className="text-[9px] text-gray-400 font-bold block uppercase tracking-wide">{t.spent}</span>
-                <span className="text-xs font-black text-emerald-800 flex items-center justify-center mt-0.5">
-                  <DollarSign className="w-3.5 h-3.5 text-emerald-600" /> ${customer.totalSpent.toLocaleString()}
+              <div className="bg-slate-950 p-2.5 rounded-lg border border-slate-800">
+                <span className="text-[9px] text-slate-400 font-bold block uppercase tracking-wide">{t.spent}</span>
+                <span className="text-xs font-black text-emerald-400 flex items-center justify-center mt-0.5 tabular-nums">
+                  <DollarSign className="w-3.5 h-3.5 text-emerald-400" /> ${customer.totalSpent.toLocaleString()}
                 </span>
               </div>
             </div>
@@ -390,7 +390,7 @@ export default function CustomersView({ customers, onAddCustomer, onDeleteCustom
         ))}
 
         {filteredCustomers.length === 0 && (
-          <div className="col-span-full py-12 text-center text-xs text-gray-400 bg-white border border-dashed rounded-xl p-8">
+          <div className="col-span-full py-12 text-center text-xs text-slate-400 bg-slate-900/90 border border-dashed border-slate-700 rounded-xl p-8">
             {cT.noCustomers}
           </div>
         )}
@@ -398,77 +398,77 @@ export default function CustomersView({ customers, onAddCustomer, onDeleteCustom
 
       {/* ==================================== MODAL: ADD CUSTOMER ==================================== */}
       {isAddModalOpen && (
-        <div className="fixed inset-0 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4 z-50 overflow-y-auto animate-fade-in">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-100" id="add-customer-modal">
+        <div className="fixed inset-0 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 z-50 overflow-y-auto animate-fade-in">
+          <div className="bg-slate-900 text-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-700" id="add-customer-modal">
             
-            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
-              <h3 className="text-xs font-bold text-gray-900 uppercase tracking-tight flex items-center">
-                <UserPlus className="w-4 h-4 mr-1.5 text-indigo-600" /> {cT.addCustomer}
+            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+              <h3 className="text-xs font-bold text-white uppercase tracking-tight flex items-center">
+                <UserPlus className="w-4 h-4 mr-1.5 text-indigo-400" /> {cT.addCustomer}
               </h3>
-              <button onClick={() => setIsAddModalOpen(false)} className="text-gray-400 hover:text-gray-900 text-lg cursor-pointer">✕</button>
+              <button onClick={() => setIsAddModalOpen(false)} className="text-slate-400 hover:text-white text-lg cursor-pointer">✕</button>
             </div>
 
             <form onSubmit={handleCreateCustomer} className="space-y-4 mt-4 text-xs">
               
               <div className="space-y-1">
-                <label className="block font-bold text-gray-600">{cT.fullName} *</label>
+                <label className="block font-bold text-slate-300">{cT.fullName} *</label>
                 <input 
                   type="text"
                   required
                   placeholder="Masalan: Sardor Rahimjonov"
                   value={formName}
                   onChange={(e) => setFormName(e.target.value)}
-                  className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-hidden focus:border-indigo-500"
+                  className="w-full px-3 py-2 bg-slate-950 text-white placeholder:text-slate-500 border border-slate-700 rounded-lg focus:outline-hidden focus:border-cyan-400"
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="block font-bold text-gray-600">{cT.companyName}</label>
+                <label className="block font-bold text-slate-300">{cT.companyName}</label>
                 <input 
                   type="text"
                   placeholder="Masalan: Oqshom Tekstil MCHJ"
                   value={formCompany}
                   onChange={(e) => setFormCompany(e.target.value)}
-                  className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-hidden focus:border-indigo-500"
+                  className="w-full px-3 py-2 bg-slate-950 text-white placeholder:text-slate-500 border border-slate-700 rounded-lg focus:outline-hidden focus:border-cyan-400"
                 />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <label className="block font-bold text-gray-600">{cT.phoneLabel} *</label>
+                  <label className="block font-bold text-slate-300">{cT.phoneLabel} *</label>
                   <input 
                     type="text"
                     required
                     placeholder="Masalan: +998 90 123-45-67"
                     value={formPhone}
                     onChange={(e) => setFormPhone(e.target.value)}
-                    className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-hidden focus:border-indigo-500"
+                    className="w-full px-3 py-2 bg-slate-950 text-white placeholder:text-slate-500 border border-slate-700 rounded-lg focus:outline-hidden focus:border-cyan-400"
                   />
                 </div>
 
                 <div className="space-y-1">
-                  <label className="block font-bold text-gray-600">{cT.emailLabel}</label>
+                  <label className="block font-bold text-slate-300">{cT.emailLabel}</label>
                   <input 
                     type="email"
                     placeholder="Masalan: info@oqshom.uz"
                     value={formEmail}
                     onChange={(e) => setFormEmail(e.target.value)}
-                    className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-hidden focus:border-indigo-500"
+                    className="w-full px-3 py-2 bg-slate-950 text-white placeholder:text-slate-500 border border-slate-700 rounded-lg focus:outline-hidden focus:border-cyan-400"
                   />
                 </div>
               </div>
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-gray-100">
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
                 <button 
                   type="button" 
                   onClick={() => setIsAddModalOpen(false)}
-                  className="px-3 py-2 border border-gray-200 rounded-lg text-gray-500 font-semibold cursor-pointer"
+                  className="px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-slate-300 font-semibold cursor-pointer hover:bg-slate-700"
                 >
                   {t.cancel}
                 </button>
                 <button 
                   type="submit"
-                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg cursor-pointer transition-colors"
+                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-lg cursor-pointer transition-colors"
                 >
                   {cT.saveBtn}
                 </button>

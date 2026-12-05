@@ -82,7 +82,9 @@ import {
   ClipboardCheck,
   Briefcase,
   MessageSquare,
-  Bot
+  Bot,
+  Smartphone,
+  Monitor
 } from 'lucide-react';
 import WeatherOverlay from './components/WeatherOverlay';
 
@@ -95,6 +97,25 @@ export default function App() {
     useState<WorkspaceServiceTab>('tasks');
   const [docReportOrderNo, setDocReportOrderNo] = useState<string | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState<boolean>(false);
+  const [isMobileMode, setIsMobileMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('shogirt_erp_mobile_mode_v1') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleMobileMode = () => {
+    setIsMobileMode(prev => {
+      const next = !prev;
+      try {
+        localStorage.setItem('shogirt_erp_mobile_mode_v1', String(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
   
   // Единый источник истины: данные из «Заказы → Размеры по заказу»
   const [ledgerRows, setLedgerRows] = useState<FactoryLedgerRow[]>(() => loadOrdersAndMatrices().rows);
@@ -821,7 +842,12 @@ export default function App() {
   const activeModuleObj = allModules.find(m => m.id === activeTab) || allModules[0];
 
   return (
-    <div className="min-h-screen bg-slate-950 flex flex-col font-sans antialiased text-gray-100 relative overflow-x-hidden" id="erp-root-layout">
+    <div
+      className={`min-h-screen bg-slate-950 flex flex-col font-sans antialiased text-gray-100 relative overflow-x-hidden ${
+        isMobileMode ? 'erp-mobile-mode items-center' : ''
+      }`}
+      id="erp-root-layout"
+    >
       {/* Global System-Wide Nature Landscape Background (Seasons & Time of Day) */}
       <div className="fixed inset-0 z-0 pointer-events-none select-none overflow-hidden">
         <img
@@ -835,25 +861,27 @@ export default function App() {
 
       {/* Global Weather & Holiday Visual Overlay */}
       <WeatherOverlay effect={weatherEffect} />
-      
-      {/* 1. TOP HEADER BRAND & HORIZONTAL NAVIGATION (Moved from left sidebar to top) */}
-      <header className="bg-slate-900/80 text-white border-b border-white/10 sticky top-0 z-30 shadow-md backdrop-blur-md" id="erp-header">
-        <div className="max-w-full mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2">
+
+      <div className={`relative z-10 flex flex-col flex-1 w-full ${isMobileMode ? 'max-w-[440px] mx-auto border-x border-slate-700/70 bg-slate-950/85 shadow-2xl min-h-screen' : ''}`}>
+      {/* 1. TOP HEADER BRAND & HORIZONTAL NAVIGATION */}
+      <header className="bg-slate-900/90 text-white border-b border-white/10 sticky top-0 z-30 shadow-md backdrop-blur-md" id="erp-header">
+        <div className={`max-w-full mx-auto px-2.5 ${isMobileMode ? 'h-14 px-3' : 'sm:px-4 xl:px-6 h-14 sm:h-16'} flex items-center justify-between gap-2`}>
           
           {/* Brand & Mobile Title */}
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             <button
+              type="button"
               onClick={() => setIsMobileMenuOpen(true)}
-              className="lg:hidden p-2 text-slate-300 hover:text-white hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
-              title="Barcha bo'limlar menyusi"
+              className={`${isMobileMode ? 'inline-flex' : 'lg:hidden inline-flex'} items-center justify-center p-2 text-slate-300 hover:text-white hover:bg-slate-800 rounded-xl transition-colors cursor-pointer`}
+              title={lang === 'uz' ? "Barcha bo'limlar menyusi" : 'Меню всех разделов'}
             >
               <Menu className="w-5 h-5 text-cyan-400" />
             </button>
 
             <TexLogo size="sm" variant="light" showSubtitle={false} festive={weatherEffect === 'new_year' || weatherEffect === 'snow' || weatherEffect === 'holidays'} />
 
-            {(weatherEffect === 'new_year' || weatherEffect === 'holidays') && (
-              <span className="hidden xl:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gradient-to-r from-emerald-950/90 via-red-950/70 to-amber-950/90 border border-amber-400/40 text-amber-200 text-[10px] font-bold shadow-xs whitespace-nowrap shrink-0">
+            {!isMobileMode && (weatherEffect === 'new_year' || weatherEffect === 'holidays') && (
+              <span className="hidden 2xl:inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-gradient-to-r from-emerald-950/90 via-red-950/70 to-amber-950/90 border border-amber-400/40 text-amber-200 text-[10px] font-bold shadow-xs whitespace-nowrap shrink-0">
                 <TreePine className="w-3 h-3 text-emerald-400" />
                 <span>{lang === 'uz' ? 'Yangi Yil bilan!' : 'С Новым Годом!'}</span>
                 <Snowflake className="w-3 h-3 text-sky-300 animate-spin" style={{ animationDuration: '8s' }} />
@@ -861,48 +889,75 @@ export default function App() {
             )}
           </div>
 
-          {/* Center Horizontal Desktop Navigation (formerly aside#sidebar-navigation) */}
-          <nav
-            id="top-navigation"
-            aria-label="Primary navigation"
-            className="hidden lg:flex items-center gap-1 bg-slate-950/75 border border-white/10 rounded-xl p-1 shadow-inner overflow-x-auto no-scrollbar"
-          >
-            {allowedModules.map(tab => {
-              const Icon = tab.icon;
-              const isActive = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => {
-                    setActiveTab(tab.id);
-                    if (tab.id !== 'buyurtmalar') setSelectedOrderForModal(null);
-                  }}
-                  className={`flex items-center gap-2 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                    isActive
-                      ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/50 shadow-xs font-bold'
-                      : 'bg-transparent text-slate-300 border-transparent hover:bg-white/10 hover:text-white'
-                  }`}
-                >
-                  <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-cyan-300' : 'text-slate-400'}`} />
-                  <span>{tab.fullLabel}</span>
-                  {tab.count !== undefined && tab.count > 0 && (
-                    <span className="text-[10px] font-mono tabular-nums font-bold px-1.5 py-0.2 rounded-full bg-cyan-900/90 text-cyan-200 border border-cyan-700">
-                      {tab.count}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
+          {/* Center Horizontal Desktop Navigation */}
+          {!isMobileMode && (
+            <nav
+              id="top-navigation"
+              aria-label="Primary navigation"
+              className="hidden lg:flex items-center gap-0.5 xl:gap-1 bg-slate-950/80 border border-white/10 rounded-xl p-1 shadow-inner overflow-x-auto no-scrollbar min-w-0 flex-1 justify-start"
+            >
+              {allowedModules.map(tab => {
+                const Icon = tab.icon;
+                const isActive = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(tab.id);
+                      if (tab.id !== 'buyurtmalar') setSelectedOrderForModal(null);
+                    }}
+                    className={`flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 text-[11px] xl:text-xs font-semibold rounded-lg border transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                      isActive
+                        ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/50 shadow-xs font-bold'
+                        : 'bg-transparent text-slate-300 border-transparent hover:bg-white/10 hover:text-white'
+                    }`}
+                  >
+                    <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-cyan-300' : 'text-slate-400'}`} />
+                    <span>{tab.label}</span>
+                    {tab.count !== undefined && tab.count > 0 && (
+                      <span className="text-[10px] font-mono tabular-nums font-bold px-1.5 py-0.2 rounded-md bg-cyan-900/90 text-cyan-200 border border-cyan-700">
+                        {tab.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          )}
 
-          {/* Right Controls (Clock + Language + Notifications + User + Logout) */}
-          <div className="flex items-center space-x-1.5 sm:space-x-2.5 text-xs shrink-0">
-            {/* Compact Live Clock Pill */}
-            <div className="hidden md:flex items-center gap-1.5 bg-slate-950/80 border border-white/10 text-slate-300 font-mono tabular-nums text-[11px] py-1.5 px-2.5 rounded-xl shadow-xs whitespace-nowrap shrink-0">
-              <span className="text-slate-400">{lang === 'uz' ? 'Vaqt:' : 'Время:'}</span>
-              <span className="text-cyan-400 font-bold">{currentTimeStr}</span>
-            </div>
+          {/* Right Controls (Mobile Mode Toggle + Clock + Language + Notifications + User + Logout) */}
+          <div className="flex items-center gap-1 sm:gap-1.5 text-xs shrink-0">
+            {/* Dedicated Mobile / Desktop Mode Toggle */}
+            <button
+              type="button"
+              onClick={toggleMobileMode}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                isMobileMode
+                  ? 'bg-cyan-500 text-slate-950 border-cyan-400 shadow-md shadow-cyan-500/20'
+                  : 'bg-slate-800/90 hover:bg-slate-700 text-slate-200 border-slate-700/80'
+              }`}
+              title={
+                isMobileMode
+                  ? lang === 'uz' ? "Kompyuter ko'rinishiga qaytish" : 'Вернуться к версии для ПК'
+                  : lang === 'uz' ? 'Mobil versiyaga moslash' : 'Адаптировать под мобильный вид'
+              }
+            >
+              {isMobileMode ? <Monitor className="w-3.5 h-3.5" /> : <Smartphone className="w-3.5 h-3.5 text-cyan-400" />}
+              <span className={isMobileMode ? 'inline' : 'hidden xl:inline'}>
+                {isMobileMode
+                  ? (lang === 'uz' ? 'PK' : 'ПК')
+                  : (lang === 'uz' ? 'Mobil' : 'Мобил')}
+              </span>
+            </button>
+
+            {/* Compact Live Clock (shown on wider desktop when not in mobile mode) */}
+            {!isMobileMode && (
+              <div className="hidden 2xl:flex items-center gap-1.5 bg-slate-950/80 border border-white/10 text-slate-300 font-mono tabular-nums text-[11px] py-1.5 px-2.5 rounded-xl shadow-xs whitespace-nowrap shrink-0">
+                <span className="text-slate-400">{lang === 'uz' ? 'Vaqt:' : 'Время:'}</span>
+                <span className="text-cyan-400 font-bold">{currentTimeStr}</span>
+              </div>
+            )}
 
             {/* Global Language Toggle (RU / UZB) */}
             <div className="flex items-center bg-slate-900 border border-slate-700/80 rounded-xl p-0.5 text-xs font-bold shadow-xs shrink-0">
@@ -944,14 +999,16 @@ export default function App() {
               onSimulateStatusChange={handleSimulateStatusChange}
             />
 
-            {/* Current user badge (hidden on tiny screens) */}
-            <div className="hidden xl:flex items-center space-x-1.5 bg-slate-800/80 px-2.5 py-1 rounded-xl border border-slate-700/60 whitespace-nowrap shrink-0">
-              <span className="w-2 h-2 bg-emerald-500 rounded-full animate-pulse" />
-              <span className="text-slate-200 font-semibold text-xs">{currentUser.fullName.split(' ')[0]}</span>
-              <span className="text-[10px] bg-cyan-950 text-cyan-300 border border-cyan-800 px-1.5 py-0.2 rounded-md font-mono">
-                {currentUser.role}
-              </span>
-            </div>
+            {/* Current user badge */}
+            {!isMobileMode && (
+              <div className="hidden 2xl:flex items-center space-x-1.5 bg-slate-800/80 px-2.5 py-1 rounded-xl border border-slate-700/60 whitespace-nowrap shrink-0">
+                <span className="w-2 h-2 bg-emerald-500 rounded-full" />
+                <span className="text-slate-200 font-semibold text-xs">{currentUser.fullName.split(' ')[0]}</span>
+                <span className="text-[10px] bg-cyan-950 text-cyan-300 border border-cyan-800 px-1.5 py-0.2 rounded-md font-mono">
+                  {currentUser.role}
+                </span>
+              </div>
+            )}
 
             {/* Logout */}
             <button
@@ -987,7 +1044,7 @@ export default function App() {
       </header>
 
       {/* 2. MAIN WORKSPACE CONTAINER (Full-width horizontal layout) */}
-      <div className="relative z-10 flex-1 max-w-full w-full mx-auto px-2.5 sm:px-6 py-3 sm:py-5 flex flex-col gap-5 pb-24 lg:pb-8" id="workspace-grid">
+      <div className={`relative z-10 flex-1 max-w-full w-full mx-auto px-2.5 ${isMobileMode ? 'py-3 pb-24' : 'sm:px-6 py-3 sm:py-5 pb-24 lg:pb-8'} flex flex-col gap-5`} id="workspace-grid">
 
         {/* WORKSPACE ACTIVE VIEW */}
         <main className="w-full min-w-0 flex flex-col space-y-4" id="main-content-display">
@@ -1146,8 +1203,13 @@ export default function App() {
       </footer>
 
       {/* 3. MOBILE FIXED BOTTOM NAVIGATION BAR */}
-      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-slate-900/95 border-t border-slate-800 backdrop-blur-md px-1 py-1.5 flex items-center justify-around shadow-2xl safe-area-bottom" id="mobile-bottom-nav">
-        {allowedModules.map(tab => {
+      <nav
+        className={`${
+          isMobileMode ? 'flex fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[440px]' : 'lg:hidden fixed bottom-0 left-0 right-0 flex'
+        } z-40 bg-slate-900/95 border-t border-slate-700/80 backdrop-blur-md px-1.5 py-1.5 items-center justify-around shadow-2xl safe-area-bottom`}
+        id="mobile-bottom-nav"
+      >
+        {allowedModules.slice(0, 4).map(tab => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
           return (
@@ -1157,14 +1219,14 @@ export default function App() {
                 setActiveTab(tab.id);
                 if (tab.id !== 'buyurtmalar') setSelectedOrderForModal(null);
               }}
-              className={`flex-1 flex flex-col items-center justify-center py-1 rounded-xl transition-all relative cursor-pointer ${
-                isActive ? 'text-cyan-400 font-bold' : 'text-slate-400 hover:text-slate-200'
+              className={`flex-1 flex flex-col items-center justify-center py-1.5 min-h-[44px] rounded-xl transition-all relative cursor-pointer ${
+                isActive ? 'text-cyan-400 font-bold bg-cyan-500/10' : 'text-slate-400 hover:text-slate-200'
               }`}
             >
               <div className="relative">
                 <Icon className={`w-5 h-5 ${isActive ? 'text-cyan-400' : 'text-slate-400'}`} />
                 {tab.count !== undefined && tab.count > 0 && (
-                  <span className="absolute -top-1 -right-2 bg-cyan-500 text-slate-950 text-[9px] font-black min-w-[16px] h-4 px-1 rounded-full flex items-center justify-center">
+                  <span className="absolute -top-1 -right-2 bg-cyan-500 text-slate-950 text-[9px] font-black min-w-[16px] h-4 px-1 rounded-full flex items-center justify-center tabular-nums">
                     {tab.count > 99 ? '99+' : tab.count}
                   </span>
                 )}
@@ -1176,8 +1238,8 @@ export default function App() {
 
         <button
           onClick={() => setIsMobileMenuOpen(true)}
-          className={`flex-1 flex flex-col items-center justify-center py-1 rounded-xl transition-all cursor-pointer ${
-            isMobileMenuOpen ? 'text-cyan-400 font-bold' : 'text-slate-400 hover:text-slate-200'
+          className={`flex-1 flex flex-col items-center justify-center py-1.5 min-h-[44px] rounded-xl transition-all cursor-pointer ${
+            isMobileMenuOpen ? 'text-cyan-400 font-bold bg-cyan-500/10' : 'text-slate-400 hover:text-slate-200'
           }`}
         >
           <Menu className="w-5 h-5 text-slate-400" />
@@ -1187,8 +1249,8 @@ export default function App() {
 
       {/* 4. MOBILE FULL-DRAWER MODAL */}
       {isMobileMenuOpen && (
-        <div className="lg:hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex flex-col justify-end animate-in fade-in duration-150">
-          <div className="bg-slate-900 border-t border-slate-800 rounded-t-3xl max-h-[85vh] flex flex-col shadow-2xl overflow-hidden">
+        <div className={`${isMobileMode ? 'flex' : 'lg:hidden flex'} fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex-col justify-end items-center animate-in fade-in duration-150`}>
+          <div className={`bg-slate-900 border-t border-slate-700 rounded-t-3xl max-h-[85vh] w-full ${isMobileMode ? 'max-w-[440px]' : ''} flex flex-col shadow-2xl overflow-hidden`}>
             <div className="p-4 border-b border-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <TexLogo size="sm" variant="light" showSubtitle={false} />
@@ -1270,6 +1332,7 @@ export default function App() {
         }
       />
       <OfflineIndicator lang={lang} onSyncNotify={addNotification} />
+      </div>
     </div>
   );
 }

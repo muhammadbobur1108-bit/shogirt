@@ -9,13 +9,17 @@ import {
   STORAGE_MATRICES_KEY,
   STORAGE_MONTHS_KEY,
   STORAGE_ROWS_KEY,
+  TEX_ORDERS_DRAFT_UPDATED_EVENT,
   detectSizePresetForRow,
   loadBrandsList,
   loadOrdersAndMatrices,
+  loadOrdersDraft,
   notifyOrdersStoreUpdated,
   recalcLedgerRowFromMatrix,
+  saveOrdersDraft,
 } from '../lib/ordersSizeStore';
 import { captureSafetySnapshot } from '../lib/dataProtection';
+import { formatMonthLabel } from '../lib/monthFormatter';
 import {
   DriveSpreadsheetSummary,
   GoogleSpreadsheetMetadata,
@@ -690,7 +694,8 @@ export function parseSheetRowsToErpOrders(params: {
     const color = readStr('color');
     const colorCode = readStr('colorCode');
     const rost = readStr('rost');
-    const month = readStr('month') || (effectiveMappedFields.includes('month') ? DEFAULT_MONTHS[0] : '');
+    const rawMonthStr = readStr('month');
+    const month = rawMonthStr ? formatMonthLabel(rawMonthStr) : '';
     const notes = readStr('notes');
 
     // Skip summary/total rows commonly placed at bottom of spreadsheets
@@ -759,7 +764,7 @@ export function parseSheetRowsToErpOrders(params: {
       qtyShipped,
       qtyStock: 0,
       percent: 0,
-      month: month || DEFAULT_MONTHS[0],
+      month: month || '',
       notes,
     });
 
@@ -884,10 +889,16 @@ function distributeStageTotalAcrossMatrix(
 export function importSheetRowsIntoErpStore(
   parsedRows: ParsedSheetOrderRow[],
   mode: SheetImportMode,
-  defaultStage: ErpStageKey = 'all'
+  defaultStage: ErpStageKey = 'all',
+  options?: { saveTarget?: 'committed' | 'draft' }
 ): SheetImportSummary {
+  const saveTarget = options?.saveTarget || 'committed';
   const validRows = parsedRows.filter((item) => item.action !== 'invalid');
-  const currentStore = loadOrdersAndMatrices();
+  const draftState = saveTarget === 'draft' ? loadOrdersDraft() : null;
+  const currentStore =
+    draftState && draftState.hasDraft
+      ? { rows: draftState.rows, matrices: draftState.matrices }
+      : loadOrdersAndMatrices();
 
   const nextRows: FactoryLedgerRow[] =
     mode === 'replace_all' ? [] : [...currentStore.rows];
@@ -1152,12 +1163,16 @@ export function importSheetRowsIntoErpStore(
 
   if (hasChanges) {
     try {
-      void captureSafetySnapshot(
-        'pre_import',
-        `Google Sheets importidan oldin (${mode === 'replace_all' ? 'to‘liq almashtirish' : 'yangilash'})`
-      );
-      localStorage.setItem(STORAGE_ROWS_KEY, JSON.stringify(nextRows));
-      localStorage.setItem(STORAGE_MATRICES_KEY, JSON.stringify(nextMatrices));
+      if (saveTarget === 'draft') {
+        saveOrdersDraft(nextRows, nextMatrices, undefined, true);
+      } else {
+        void captureSafetySnapshot(
+          'pre_import',
+          `Google Sheets importidan oldin (${mode === 'replace_all' ? 'to‘liq almashtirish' : 'yangilash'})`
+        );
+        localStorage.setItem(STORAGE_ROWS_KEY, JSON.stringify(nextRows));
+        localStorage.setItem(STORAGE_MATRICES_KEY, JSON.stringify(nextMatrices));
+      }
       if (addedMonths.length > 0) {
         localStorage.setItem(STORAGE_MONTHS_KEY, JSON.stringify(savedMonths));
       }
@@ -1171,16 +1186,30 @@ export function importSheetRowsIntoErpStore(
       console.warn('Error saving imported Google Sheet orders:', err);
     }
 
-    notifyOrdersStoreUpdated();
-    if (typeof window !== 'undefined') {
-      try {
-        window.dispatchEvent(
-          new CustomEvent(TEX_SHEETS_SYNCED_EVENT, {
-            detail: { createdCount, updatedCount, totalRowsAfter: nextRows.length },
-          })
-        );
-      } catch {
-        // ignore event dispatch errors in non-DOM test runtimes
+    if (saveTarget === 'draft') {
+      if (typeof window !== 'undefined') {
+        try {
+          window.dispatchEvent(
+            new CustomEvent(TEX_ORDERS_DRAFT_UPDATED_EVENT, {
+              detail: { createdCount, updatedCount, totalRowsAfter: nextRows.length },
+            })
+          );
+        } catch {
+          // ignore event dispatch errors
+        }
+      }
+    } else {
+      notifyOrdersStoreUpdated();
+      if (typeof window !== 'undefined') {
+        try {
+          window.dispatchEvent(
+            new CustomEvent(TEX_SHEETS_SYNCED_EVENT, {
+              detail: { createdCount, updatedCount, totalRowsAfter: nextRows.length },
+            })
+          );
+        } catch {
+          // ignore event dispatch errors in non-DOM test runtimes
+        }
       }
     }
   }
@@ -1833,6 +1862,7 @@ export interface BackgroundSheetPullParams {
   existingRows?: FactoryLedgerRow[];
   mode?: SheetImportMode;
   lang?: Language;
+  saveTarget?: 'committed' | 'draft';
 }
 
 export interface BackgroundSheetPullResult {
@@ -1853,6 +1883,7 @@ export async function pullAndSyncFromGoogleSheets(
     source,
     mode = 'upsert',
     lang = 'uz',
+    saveTarget = 'committed',
   } = params;
 
   const storedSource = loadLinkedSheetSource();
@@ -1932,7 +1963,11 @@ export async function pullAndSyncFromGoogleSheets(
   }
 
   const stageFromTab = detectStageFromTabTitle(tabTitle);
-  const currentLedger = params.existingRows ?? loadOrdersAndMatrices().rows;
+  const currentLedger =
+    params.existingRows ??
+    (saveTarget === 'draft' && loadOrdersDraft().hasDraft
+      ? loadOrdersDraft().rows
+      : loadOrdersAndMatrices().rows);
   const headerAnalysis = analyzeSheetHeaders(values, undefined, stageFromTab);
   const parsedRows = parseSheetRowsToErpOrders({
     values,
@@ -1945,7 +1980,7 @@ export async function pullAndSyncFromGoogleSheets(
     mappedFields: headerAnalysis.mappedFields,
   });
 
-  const summary = importSheetRowsIntoErpStore(parsedRows, mode, stageFromTab);
+  const summary = importSheetRowsIntoErpStore(parsedRows, mode, stageFromTab, { saveTarget });
   const syncedAt = new Date().toISOString();
 
   const savedSource: LinkedGoogleSheetSource = {
@@ -2166,6 +2201,7 @@ export async function syncAllConfiguredStageSheets(params: {
   mode?: SheetImportMode;
   lang?: Language;
   onlyStages?: ErpProductionStageKey[];
+  saveTarget?: 'committed' | 'draft';
 }): Promise<AllStagesSyncReport> {
   const {
     accessToken,
@@ -2173,6 +2209,7 @@ export async function syncAllConfiguredStageSheets(params: {
     mode = 'upsert',
     lang = 'uz',
     onlyStages,
+    saveTarget = 'committed',
   } = params;
 
   const effectiveMode: SheetImportMode = mode === 'replace_all' ? 'upsert' : mode;
@@ -2261,7 +2298,9 @@ export async function syncAllConfiguredStageSheets(params: {
         continue;
       }
 
-      const currentRows = loadOrdersAndMatrices().rows;
+      const draftStore = saveTarget === 'draft' ? loadOrdersDraft() : null;
+      const currentRows =
+        draftStore && draftStore.hasDraft ? draftStore.rows : loadOrdersAndMatrices().rows;
       const analysis = analyzeSheetHeaders(values, undefined, stage);
       const parsed = parseSheetRowsToErpOrders({
         values,
@@ -2274,7 +2313,7 @@ export async function syncAllConfiguredStageSheets(params: {
         mappedFields: analysis.mappedFields,
       });
 
-      const summary = importSheetRowsIntoErpStore(parsed, effectiveMode, stage);
+      const summary = importSheetRowsIntoErpStore(parsed, effectiveMode, stage, { saveTarget });
       totalCreated += summary.createdCount;
       totalUpdated += summary.updatedCount;
       totalRowsAfter = summary.totalRowsAfter;
@@ -2344,6 +2383,141 @@ export async function syncAllConfiguredStageSheets(params: {
   };
 }
 
+export function buildFiveStageExcelExportMatrix(
+  ledgerRows: FactoryLedgerRow[],
+  matrices: Record<string, OrderSizeMatrix>,
+  lang: Language = 'ru',
+  stages?: Array<'order' | 'cut' | 'dist' | 'sew' | 'pack'>
+): { aoa: any[][]; sizes: string[] } {
+  const isUz = lang === 'uz';
+  const activeStages: Array<'order' | 'cut' | 'dist' | 'sew' | 'pack'> =
+    stages && stages.length > 0 ? stages : ['order', 'cut', 'dist', 'sew', 'pack'];
+  const stageLabels: Record<'order' | 'cut' | 'dist' | 'sew' | 'pack', string> = {
+    order: isUz ? 'Zakaz' : 'Заказ',
+    cut: isUz ? 'Bichuv' : 'Крой',
+    dist: isUz ? 'Taqsimot' : 'Раздача',
+    sew: isUz ? 'Tikuv' : 'Пошив',
+    pack: isUz ? 'Qadoqlash' : 'Упаковка',
+  };
+
+  const sizeSet = new Set<string>();
+  ledgerRows.forEach((r) => {
+    const m = matrices[r.id];
+    if (m?.sizes) {
+      m.sizes.forEach((s) => sizeSet.add(s));
+    }
+  });
+  const sizes = sizeSet.size > 0 ? Array.from(sizeSet) : [...SIZE_PRESETS.alpha_xs_3xl.sizes];
+
+  const headers = [
+    '№',
+    isUz ? 'Oy' : 'Месяц',
+    isUz ? 'Brend' : 'Бренд',
+    isUz ? 'Zakaz №' : 'Заказ №',
+    isUz ? 'Model' : 'Модель',
+    isUz ? 'Rang' : 'Цвет',
+    isUz ? 'Artikul' : 'Артикул',
+    isUz ? 'Rost' : 'Рост',
+    isUz ? 'Bosqich' : 'Этап',
+    ...sizes,
+    isUz ? 'JAMI' : 'ВСЕГО',
+    isUz ? 'Brak' : 'Брак',
+    isUz ? "Jo'nat." : 'Отгр.',
+    isUz ? 'Qoldiq' : 'Остаток',
+    'Закр%',
+    isUz ? 'Izoh' : 'Примечание',
+  ];
+
+  const body: any[][] = [];
+  ledgerRows.forEach((r, idx) => {
+    const m = matrices[r.id];
+    const closePct =
+      r.qtyDistribution > 0
+        ? Math.round((r.qtyTotalPack / r.qtyDistribution) * 100)
+        : r.qtyOrder > 0
+          ? Math.round((r.qtyPackaging / r.qtyOrder) * 100)
+          : 0;
+
+    activeStages.forEach((st, stIdx) => {
+      const sizeCells = sizes.map((sz) => Number(m?.values?.[sz]?.[st]) || 0);
+      const rowTotal = sizeCells.reduce((a, b) => a + b, 0);
+      body.push([
+        stIdx === 0 ? idx + 1 : '',
+        stIdx === 0 ? r.month || '' : '',
+        stIdx === 0 ? r.brand || '' : '',
+        stIdx === 0 ? r.orderNo || '' : '',
+        stIdx === 0 ? r.model || '' : '',
+        stIdx === 0 ? r.color || '' : '',
+        stIdx === 0 ? r.colorCode || '' : '',
+        stIdx === 0 ? r.rost || '' : '',
+        stageLabels[st],
+        ...sizeCells,
+        rowTotal,
+        stIdx === 0 ? r.qtyDefect || 0 : '',
+        stIdx === 0 ? r.qtyShipped || 0 : '',
+        stIdx === 0 ? r.qtyStock || 0 : '',
+        stIdx === 0 ? `${closePct}%` : '',
+        stIdx === 0 ? r.notes || '' : '',
+      ]);
+    });
+  });
+
+  return { aoa: [headers, ...body], sizes };
+}
+
+export async function pushErpSelectedTableToGoogleSheets(
+  accessToken: string,
+  params: {
+    title: string;
+    ledgerRows: FactoryLedgerRow[];
+    matrices: Record<string, OrderSizeMatrix>;
+    lang: Language;
+    stages?: Array<'order' | 'cut' | 'dist' | 'sew' | 'pack'>;
+  }
+): Promise<{
+  metadata: GoogleSpreadsheetMetadata;
+  sheetUrl: string;
+  rowCountWritten: number;
+}> {
+  const { aoa } = buildFiveStageExcelExportMatrix(
+    params.ledgerRows,
+    params.matrices,
+    params.lang,
+    params.stages
+  );
+  const tabTitle = params.lang === 'uz' ? 'Zakazlar_5_Bosqich' : 'Заказы_5_Этапов';
+  const metadata = await createGoogleSpreadsheet(accessToken, params.title, [tabTitle]);
+  registerCreatedSpreadsheetId(metadata.spreadsheetId);
+
+  const actualTab = metadata.sheets[0];
+  const actualTabTitle = actualTab?.properties?.title || tabTitle;
+  const actualSheetId = actualTab?.properties?.sheetId ?? 0;
+
+  await updateSpreadsheetValues(
+    accessToken,
+    metadata.spreadsheetId,
+    formatA1Range(actualTabTitle, 'A1'),
+    aoa,
+    'USER_ENTERED'
+  );
+
+  try {
+    await batchUpdateSpreadsheet(
+      accessToken,
+      metadata.spreadsheetId,
+      buildHeaderStyleRequests(actualSheetId, aoa[0].length)
+    );
+  } catch (err) {
+    console.warn('Spreadsheet styling warning:', err);
+  }
+
+  return {
+    metadata,
+    sheetUrl: metadata.spreadsheetUrl || getGoogleSheetWebUrl(metadata.spreadsheetId),
+    rowCountWritten: Math.max(0, aoa.length - 1),
+  };
+}
+
 export const googleSheetsService = {
   extractSpreadsheetId,
   getGoogleSheetWebUrl,
@@ -2372,6 +2546,8 @@ export const googleSheetsService = {
   createSpreadsheet: createGoogleSpreadsheet,
   createErpTemplate: createErpOrdersTemplateSheet,
   exportErpOrdersToSheetTab,
+  buildFiveStageExcelExportMatrix,
+  pushErpSelectedTableToGoogleSheets,
   detectStageFromTabTitle,
   analyzeHeaders: analyzeSheetHeaders,
   parseRows: parseSheetRowsToErpOrders,

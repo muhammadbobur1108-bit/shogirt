@@ -18,6 +18,7 @@ import {
   formatRuDate,
   registerCyrillicPdfFont
 } from '../../lib/nakladnoyStore';
+import { getBoldPdfTableStyles } from '../../lib/pdfTableTheme';
 
 interface WaybillTabProps {
   activeWaybill: WaybillDocument | null;
@@ -321,6 +322,7 @@ export const WaybillTab: React.FC<WaybillTabProps> = ({
       const pdfHead = ['№ п/п', '№ мешка', 'Заказ', 'Модель', 'Наименование', 'Цвет', 'Кол-во', 'Тара'];
       if (showWeight) pdfHead.push('Вес брутто');
 
+      const waybillTheme = getBoldPdfTableStyles(fontName, { bodyFontSize: 9.5, headFontSize: 9.8, cellPadding: 2.2, headBg: [15, 23, 42] });
       autoTable(doc, {
         startY: 22,
         head: [pdfHead],
@@ -350,14 +352,9 @@ export const WaybillTab: React.FC<WaybillTabProps> = ({
         ],
         theme: 'grid',
         margin: { left: 10, right: 10 },
-        styles: {
-          font: fontName,
-          fontSize: 8.5,
-          textColor: [15, 23, 42],
-          lineColor: [30, 41, 59],
-          lineWidth: 0.25
-        },
-        headStyles: { fillColor: [31, 94, 156], textColor: [255, 255, 255], fontStyle: 'bold' }
+        styles: waybillTheme.styles,
+        headStyles: waybillTheme.headStyles,
+        alternateRowStyles: waybillTheme.alternateRowStyles
       });
 
       let y = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY || 90) + 14;

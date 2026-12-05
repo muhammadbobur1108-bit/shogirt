@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
+import * as XLSX from 'xlsx';
 import {
   Plus,
   Search,
@@ -8,6 +9,7 @@ import {
   Image as ImageIcon,
   ClipboardPaste,
   FileText,
+  FileSpreadsheet,
   CheckCircle2,
   Table as TableIcon,
   Sparkles,
@@ -24,10 +26,10 @@ import {
   SIZE_PRESETS,
   COMMON_COLORS,
   ROST_OPTIONS,
-  DEFAULT_MONTHS,
   getPopulatedSizes
 } from '../lib/ordersSizeStore';
 import { parseClipboardToGrid } from '../lib/excelPasteParser';
+import { formatMonthLabel, previewFormattedMonth } from '../lib/monthFormatter';
 import { Language } from '../locales';
 
 interface OrdersExcelGridProps {
@@ -64,6 +66,14 @@ interface OrdersExcelGridProps {
   onRequestDeleteRow: (row: FactoryLedgerRow) => void;
   onExportActivePdf: () => void;
   onOpenExcelPasteTab: () => void;
+  onExportSelectedToGoogleSheets?: (
+    selectedRows: FactoryLedgerRow[],
+    titleSuffix?: string,
+    stages?: Array<keyof SizeCellValues>
+  ) => void;
+  isExportingToSheets?: boolean;
+  initialSelectedStages?: Array<keyof SizeCellValues>;
+  hideArchiveToggle?: boolean;
   modelImages: Record<string, string>;
   hasUnsavedChanges: boolean;
   lastSavedAt: string | null;
@@ -85,46 +95,52 @@ const STAGE_TABS: Array<{
   badgeCls: string;
   colHdrCls: string;
   totalCls: string;
+  rowTintCls: string;
 }> = [
   {
     id: 'order',
     labelRu: 'Заказ',
     labelUz: 'Zakaz',
     badgeCls: 'bg-indigo-600 text-white border-indigo-400',
-    colHdrCls: 'bg-indigo-100 text-indigo-950',
-    totalCls: 'bg-indigo-100/90 text-indigo-950'
+    colHdrCls: 'bg-indigo-950/90 text-indigo-200',
+    totalCls: 'bg-indigo-950/75 text-indigo-200',
+    rowTintCls: 'bg-indigo-950/20'
   },
   {
     id: 'cut',
     labelRu: 'Крой',
     labelUz: 'Bichuv',
     badgeCls: 'bg-sky-600 text-white border-sky-400',
-    colHdrCls: 'bg-sky-100 text-sky-950',
-    totalCls: 'bg-sky-100/90 text-sky-950'
+    colHdrCls: 'bg-sky-950/90 text-sky-200',
+    totalCls: 'bg-sky-950/75 text-sky-200',
+    rowTintCls: 'bg-sky-950/20'
   },
   {
     id: 'dist',
     labelRu: 'Раздача',
     labelUz: 'Tarqatish',
     badgeCls: 'bg-amber-500 text-slate-950 border-amber-300',
-    colHdrCls: 'bg-amber-100 text-amber-950',
-    totalCls: 'bg-amber-100/90 text-amber-950'
+    colHdrCls: 'bg-amber-950/90 text-amber-200',
+    totalCls: 'bg-amber-950/75 text-amber-200',
+    rowTintCls: 'bg-amber-950/20'
   },
   {
     id: 'sew',
     labelRu: 'Пошив',
     labelUz: 'Tikuv',
     badgeCls: 'bg-purple-600 text-white border-purple-400',
-    colHdrCls: 'bg-purple-100 text-purple-950',
-    totalCls: 'bg-purple-100/90 text-purple-950'
+    colHdrCls: 'bg-purple-950/90 text-purple-200',
+    totalCls: 'bg-purple-950/75 text-purple-200',
+    rowTintCls: 'bg-purple-950/20'
   },
   {
     id: 'pack',
     labelRu: 'Упаковка',
     labelUz: 'Qadoqlash',
     badgeCls: 'bg-emerald-600 text-white border-emerald-400',
-    colHdrCls: 'bg-yellow-200 text-slate-950',
-    totalCls: 'bg-yellow-100 text-slate-950'
+    colHdrCls: 'bg-emerald-950/90 text-emerald-200',
+    totalCls: 'bg-emerald-950/75 text-emerald-200',
+    rowTintCls: 'bg-emerald-950/20'
   }
 ];
 
@@ -161,6 +177,10 @@ export default function OrdersExcelGrid({
   onRequestDeleteRow,
   onExportActivePdf,
   onOpenExcelPasteTab,
+  onExportSelectedToGoogleSheets,
+  isExportingToSheets = false,
+  initialSelectedStages,
+  hideArchiveToggle = false,
   modelImages,
   hasUnsavedChanges,
   lastSavedAt,
@@ -168,7 +188,9 @@ export default function OrdersExcelGrid({
   lang
 }: OrdersExcelGridProps) {
   const isUz = lang === 'uz';
-  const [selectedStages, setSelectedStages] = useState<Array<keyof SizeCellValues>>(['order']);
+  const [selectedStages, setSelectedStages] = useState<Array<keyof SizeCellValues>>(() =>
+    initialSelectedStages && initialSelectedStages.length > 0 ? initialSelectedStages : ['order']
+  );
   const activeStage: keyof SizeCellValues = selectedStages[0] || 'order';
   const isMultiStage = selectedStages.length > 1;
   const allStagesSelected = selectedStages.length === STAGE_ORDER.length;
@@ -191,6 +213,21 @@ export default function OrdersExcelGrid({
   const isDraggingRef = useRef<boolean>(false);
   const suppressFocusResetRef = useRef<boolean>(false);
   const manualCaretRef = useRef<boolean>(false);
+  const [monthDraft, setMonthDraft] = useState<{ rowId: string; value: string } | null>(null);
+  const cancelMonthEscapeRef = useRef<boolean>(false);
+
+  const commitMonthDraft = (rowId: string, rawOverride?: string) => {
+    const raw = rawOverride !== undefined
+      ? rawOverride
+      : monthDraft?.rowId === rowId
+      ? monthDraft.value
+      : undefined;
+    setMonthDraft(prev => (prev?.rowId === rowId ? null : prev));
+    if (raw === undefined) return;
+    const trimmed = raw.trim();
+    const formatted = trimmed ? formatMonthLabel(trimmed) : '';
+    onUpdateRowField(rowId, 'month', formatted);
+  };
 
   useEffect(() => {
     const onWinMouseUp = () => {
@@ -255,10 +292,10 @@ export default function OrdersExcelGrid({
       qtyShipped: 0,
       qtyStock: 0,
       percent: 0,
-      month: monthsList[0] || DEFAULT_MONTHS[0],
+      month: '',
       notes: ''
     }),
-    [blankStarterId, monthsList]
+    [blankStarterId]
   );
 
   const filteredRows = useMemo(() => {
@@ -433,7 +470,7 @@ export default function OrdersExcelGrid({
     }
     switch (colDef.key) {
       case 'month':
-        return row.month || DEFAULT_MONTHS[0];
+        return row.month || '';
       case 'brand':
         return row.brand || '';
       case 'orderNo':
@@ -561,6 +598,14 @@ export default function OrdersExcelGrid({
     const maxR = Math.max(0, displayedSubRows.length - 1);
     const maxC = editableColumns.length - 1;
 
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      const currentSub = displayedSubRows[rIdx];
+      if (editableColumns[cIdx]?.key === 'month' && currentSub && monthDraft?.rowId === currentSub.row.id) {
+        commitMonthDraft(currentSub.row.id, monthDraft.value);
+      }
+      return;
+    }
+
     // Multi-cell Copy (Ctrl+C / Cmd+C)
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && normRange && selectedCellCount > 1) {
       e.preventDefault();
@@ -658,6 +703,10 @@ export default function OrdersExcelGrid({
         setColorDropdown(null);
         return;
       }
+      if (editableColumns[cIdx]?.key === 'month' && monthDraft) {
+        cancelMonthEscapeRef.current = true;
+        setMonthDraft(null);
+      }
       manualCaretRef.current = false;
       e.currentTarget.blur();
       setActiveCellCoord(null);
@@ -669,6 +718,10 @@ export default function OrdersExcelGrid({
     if (e.key === 'Enter') {
       e.preventDefault();
       setColorDropdown(null);
+      const currentSub = displayedSubRows[rIdx];
+      if (editableColumns[cIdx]?.key === 'month' && currentSub && monthDraft?.rowId === currentSub.row.id) {
+        commitMonthDraft(currentSub.row.id, monthDraft.value);
+      }
       if (e.shiftKey) {
         nextR = Math.max(0, rIdx - 1);
         dirR = -1;
@@ -760,6 +813,10 @@ export default function OrdersExcelGrid({
       return;
     }
 
+    const leavingSub = displayedSubRows[rIdx];
+    if (editableColumns[cIdx]?.key === 'month' && leavingSub && monthDraft?.rowId === leavingSub.row.id) {
+      commitMonthDraft(leavingSub.row.id, monthDraft.value);
+    }
     manualCaretRef.current = false;
     focusCell(nextR, nextC, false, dirR);
   };
@@ -855,7 +912,7 @@ export default function OrdersExcelGrid({
               left: colorDropdown.left,
               width: Math.max(138, Math.min(176, colorDropdown.width + 24))
             }}
-            className="fixed z-50 bg-white border border-slate-300 rounded-lg shadow-xl max-h-36 overflow-y-auto py-1 text-slate-900"
+            className="fixed z-50 bg-slate-900 border border-slate-700 rounded-lg shadow-2xl max-h-36 overflow-y-auto py-1 text-slate-100"
           >
             {optionsToShow.map(c => {
               const isSelected = (targetRow?.color || '').toLowerCase() === c.toLowerCase();
@@ -870,12 +927,12 @@ export default function OrdersExcelGrid({
                   }}
                   className={`w-full px-2.5 py-1 text-left text-[11px] font-bold flex items-center justify-between transition-colors cursor-pointer ${
                     isSelected
-                      ? 'bg-indigo-100 text-indigo-950'
-                      : 'hover:bg-slate-100 text-slate-800'
+                      ? 'bg-indigo-600/30 text-indigo-200'
+                      : 'hover:bg-slate-800 text-slate-200'
                   }`}
                 >
                   <span className="truncate">{c}</span>
-                  {isSelected && <Check className="w-3 h-3 text-indigo-600 shrink-0" />}
+                  {isSelected && <Check className="w-3 h-3 text-cyan-400 shrink-0" />}
                 </button>
               );
             })}
@@ -975,6 +1032,103 @@ export default function OrdersExcelGrid({
               <ClipboardPaste className="w-3.5 h-3.5" />
               <span>{isUz ? 'Ctrl+V varaq' : 'Ctrl+V лист'}</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const exportRows = filteredRows.filter(
+                  r => (r.orderNo || '').trim() || (r.model || '').trim() || (r.brand || '').trim() || r.qtyOrder > 0
+                );
+                const rowsToExport = exportRows.length > 0 ? exportRows : filteredRows;
+                if (rowsToExport.length === 0) {
+                  onNotice(isUz ? "Eksport uchun qatorlar yo'q" : 'Нет строк для экспорта');
+                  return;
+                }
+                const header = [
+                  '№',
+                  isUz ? 'Oy' : 'Месяц',
+                  isUz ? 'Brend' : 'Бренд',
+                  isUz ? 'Zakaz №' : 'Заказ №',
+                  isUz ? 'Model' : 'Модель',
+                  isUz ? 'Rang' : 'Цвет',
+                  isUz ? 'Artikul' : 'Артикул',
+                  isUz ? 'Rost' : 'Рост',
+                  isUz ? 'Bosqich' : 'Этап',
+                  ...visibleSizes,
+                  isUz ? 'JAMI' : 'ВСЕГО',
+                  isUz ? 'Brak' : 'Брак',
+                  isUz ? "Jo'natilgan" : 'Отгр.',
+                  isUz ? 'Qoldiq' : 'Остаток',
+                  isUz ? 'Yopilgan %' : 'Закр %',
+                  isUz ? 'Izoh' : 'Примечание'
+                ];
+                const aoa: Array<Array<string | number>> = [header];
+                rowsToExport.forEach((row, idx) => {
+                  const m = sizeMatrices[row.id];
+                  selectedStages.forEach((st, sIdx) => {
+                    const stMeta = STAGE_TABS.find(s => s.id === st) || STAGE_TABS[0];
+                    const stageTotal = visibleSizes.reduce(
+                      (sum, sz) => sum + (Number(m?.values?.[sz]?.[st]) || 0),
+                      0
+                    );
+                    aoa.push([
+                      sIdx === 0 ? idx + 1 : '',
+                      sIdx === 0 ? row.month || '' : '',
+                      sIdx === 0 ? row.brand || '' : '',
+                      sIdx === 0 ? row.orderNo || '' : '',
+                      sIdx === 0 ? row.model || '' : '',
+                      sIdx === 0 ? row.color || '' : '',
+                      sIdx === 0 ? row.colorCode || '' : '',
+                      sIdx === 0 ? row.rost || '' : '',
+                      isUz ? stMeta.labelUz : stMeta.labelRu,
+                      ...visibleSizes.map(sz => Number(m?.values?.[sz]?.[st]) || 0),
+                      stageTotal,
+                      sIdx === 0 ? m?.defect ?? row.qtyDefect ?? 0 : '',
+                      sIdx === 0 ? row.qtyShipped ?? 0 : '',
+                      sIdx === 0 ? row.qtyStock ?? 0 : '',
+                      sIdx === 0 ? `${row.percent ?? 0}%` : '',
+                      sIdx === 0 ? row.notes || '' : ''
+                    ]);
+                  });
+                });
+                const ws = XLSX.utils.aoa_to_sheet(aoa);
+                const wb = XLSX.utils.book_new();
+                XLSX.utils.book_append_sheet(wb, ws, 'Orders');
+                XLSX.writeFile(wb, `shogirt_orders_${new Date().toISOString().slice(0, 10)}.xlsx`);
+                onNotice(
+                  isUz
+                    ? `Excel (.xlsx) yuklab olindi (${rowsToExport.length} qator)`
+                    : `Экспорт Excel (.xlsx) выполнен (${rowsToExport.length} строк)`
+                );
+              }}
+              className="px-2.5 py-1.5 bg-teal-600 hover:bg-teal-500 text-white font-bold rounded-lg text-xs flex items-center gap-1 cursor-pointer whitespace-nowrap"
+              title={isUz ? 'Jadvalni Excel (.xlsx) faylga yuklash' : 'Выгрузить таблицу в Excel (.xlsx)'}
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>Excel</span>
+            </button>
+
+            {onExportSelectedToGoogleSheets && (
+              <button
+                type="button"
+                disabled={isExportingToSheets}
+                onClick={() => {
+                  const exportRows = filteredRows.filter(
+                    r => (r.orderNo || '').trim() || (r.model || '').trim() || (r.brand || '').trim() || r.qtyOrder > 0
+                  );
+                  onExportSelectedToGoogleSheets(
+                    exportRows.length > 0 ? exportRows : filteredRows,
+                    undefined,
+                    selectedStages
+                  );
+                }}
+                className="px-2.5 py-1.5 bg-cyan-600 hover:bg-cyan-500 disabled:opacity-60 text-slate-950 font-black rounded-lg text-xs flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                title={isUz ? 'Tanlangan jadvalni Google Sheets ga chiqarish' : 'Отправить выбранную таблицу в Google Sheets'}
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>{isExportingToSheets ? (isUz ? 'Yuklanmoqda...' : 'Экспорт...') : 'Sheets'}</span>
+              </button>
+            )}
 
             {activeRowObj && (
               <button
@@ -1076,7 +1230,7 @@ export default function OrdersExcelGrid({
               ))}
             </select>
 
-            {rows.length > 0 && !showSavedArchive && onClearEntrySheet && (
+            {!hideArchiveToggle && rows.length > 0 && !showSavedArchive && onClearEntrySheet && (
               <button
                 type="button"
                 onClick={onClearEntrySheet}
@@ -1092,7 +1246,7 @@ export default function OrdersExcelGrid({
               </button>
             )}
 
-            {savedOrdersCount > 0 && onToggleShowSavedArchive && (
+            {!hideArchiveToggle && savedOrdersCount > 0 && onToggleShowSavedArchive && (
               <button
                 type="button"
                 onClick={onToggleShowSavedArchive}
@@ -1119,7 +1273,7 @@ export default function OrdersExcelGrid({
         </div>
       </div>
 
-      {rows.length === 0 && !showSavedArchive && savedOrdersCount > 0 && onToggleShowSavedArchive && (
+      {!hideArchiveToggle && rows.length === 0 && !showSavedArchive && savedOrdersCount > 0 && onToggleShowSavedArchive && (
         <div className="bg-slate-900 border border-slate-700/80 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="text-slate-300">
             {isUz ? (
@@ -1142,69 +1296,101 @@ export default function OrdersExcelGrid({
         </div>
       )}
 
-      {/* ЛИСТ В СТИЛЕ MICROSOFT EXCEL */}
-      <div className="bg-white border-2 border-slate-700 rounded-xl shadow-2xl overflow-hidden text-slate-950">
+      {/* ЛИСТ В СТИЛЕ MICROSOFT EXCEL (ЕДИНЫЙ ТЁМНЫЙ РЕЖИМ) */}
+      <div className="bg-[#0a1326] border border-slate-700 rounded-xl shadow-2xl overflow-hidden text-slate-100">
         {/* Строка формул / адрес активной ячейки Excel */}
-        <div className="bg-[#f3f4f6] border-b border-slate-300 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="bg-[#0f172a] border-b border-slate-700 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="px-2 py-0.5 bg-white border border-slate-400 rounded font-mono font-black text-slate-900 min-w-[54px] text-center">
+            <span className="px-2 py-0.5 bg-slate-950 border border-slate-700 rounded font-mono font-black text-cyan-300 min-w-[54px] text-center">
               {activeCellAddress}
             </span>
             {selectedCellCount > 1 && (
-              <span className="px-2 py-0.5 bg-blue-100 border border-blue-300 rounded font-bold text-blue-900 text-[11px]">
+              <span className="px-2 py-0.5 bg-cyan-500/20 border border-cyan-500/40 rounded font-bold text-cyan-200 text-[11px]">
                 {isUz ? `${selectedCellCount} katak` : `Выбрано: ${selectedCellCount}`}
               </span>
             )}
             <span className="text-slate-400 font-serif italic font-bold px-1">fx</span>
-            <span className="text-slate-700 font-semibold">
-              {isUz ? (
-                <>
-                  Excel kabi belgilash: <strong>Shift + ↓ ↑ ← →</strong>, <strong>Shift + Klik</strong>, <strong>Ctrl+C / Ctrl+V</strong>, <strong>Delete</strong>
-                </>
-              ) : (
-                <>
-                  Выделение как в Excel: <strong>Shift + ↓ ↑ ← →</strong>, <strong>Shift + Клик</strong>, <strong>Ctrl+C / Ctrl+V</strong>, <strong>Delete</strong>
-                </>
-              )}
-            </span>
+            {(() => {
+              const liveMonthPreview = monthDraft ? previewFormattedMonth(monthDraft.value) : null;
+              if (liveMonthPreview && monthDraft) {
+                return (
+                  <span className="text-cyan-300 font-semibold tabular-nums">
+                    <span className="font-mono text-slate-400">{monthDraft.value}</span>
+                    <span className="mx-1.5 text-slate-500">→</span>
+                    <strong className="font-bold text-emerald-400">{liveMonthPreview}</strong>
+                    <span className="ml-2 text-slate-400 font-normal">
+                      {isUz ? '(Enter / Tab bosing)' : '(нажмите Enter / Tab)'}
+                    </span>
+                  </span>
+                );
+              }
+              if (activeCellCoord?.c === 0) {
+                return (
+                  <span className="text-slate-300 font-medium tabular-nums">
+                    {isUz ? (
+                      <>
+                        Oyni raqam bilan kiriting: <strong className="font-mono text-cyan-300">01/27</strong> → <strong className="text-white">Январь 2027</strong>, <strong className="font-mono text-cyan-300">11</strong> → <strong className="text-white">Ноябрь 2026</strong>
+                      </>
+                    ) : (
+                      <>
+                        Быстрый ввод месяца цифрами: <strong className="font-mono text-cyan-300">01/27</strong> → <strong className="text-white">Январь 2027</strong>, <strong className="font-mono text-cyan-300">11</strong> → <strong className="text-white">Ноябрь 2026</strong>
+                      </>
+                    )}
+                  </span>
+                );
+              }
+              return (
+                <span className="text-slate-300 font-semibold">
+                  {isUz ? (
+                    <>
+                      Excel kabi belgilash: <strong className="text-white">Shift + ↓ ↑ ← →</strong>, <strong className="text-white">Shift + Klik</strong>, <strong className="text-white">Ctrl+C / Ctrl+V</strong>, <strong className="text-white">Delete</strong>
+                    </>
+                  ) : (
+                    <>
+                      Выделение как в Excel: <strong className="text-white">Shift + ↓ ↑ ← →</strong>, <strong className="text-white">Shift + Клик</strong>, <strong className="text-white">Ctrl+C / Ctrl+V</strong>, <strong className="text-white">Delete</strong>
+                    </>
+                  )}
+                </span>
+              );
+            })()}
           </div>
 
           <div className="flex items-center gap-2">
             {activeRowObj && (
-              <div className="hidden xl:flex items-center gap-1.5 text-[11px] font-mono bg-white border border-slate-300 rounded px-2 py-0.5">
-                <span className="font-bold text-slate-700">
+              <div className="hidden xl:flex items-center gap-1.5 text-[11px] font-mono bg-slate-950 border border-slate-700 rounded px-2 py-0.5 tabular-nums">
+                <span className="font-bold text-slate-300">
                   {activeRowObj.orderNo || (isUz ? '№ yo‘q' : 'Без №')}:
                 </span>
-                <button type="button" onClick={() => toggleStageSelection('order')} className="hover:underline text-indigo-700 font-bold cursor-pointer">
+                <button type="button" onClick={() => toggleStageSelection('order')} className="hover:underline text-indigo-300 font-bold cursor-pointer">
                   {isUz ? 'Zak' : 'Зак'}:{activeRowObj.qtyOrder}
                 </button>
-                <span className="text-slate-300">|</span>
-                <button type="button" onClick={() => toggleStageSelection('cut')} className="hover:underline text-sky-700 font-bold cursor-pointer">
+                <span className="text-slate-700">|</span>
+                <button type="button" onClick={() => toggleStageSelection('cut')} className="hover:underline text-sky-300 font-bold cursor-pointer">
                   {isUz ? 'Kroy' : 'Крой'}:{activeRowObj.qtyCut}
                 </button>
-                <span className="text-slate-300">|</span>
-                <button type="button" onClick={() => toggleStageSelection('dist')} className="hover:underline text-amber-700 font-bold cursor-pointer">
+                <span className="text-slate-700">|</span>
+                <button type="button" onClick={() => toggleStageSelection('dist')} className="hover:underline text-amber-300 font-bold cursor-pointer">
                   {isUz ? 'Taqs' : 'Разд'}:{activeRowObj.qtyDistribution}
                 </button>
-                <span className="text-slate-300">|</span>
-                <button type="button" onClick={() => toggleStageSelection('sew')} className="hover:underline text-purple-700 font-bold cursor-pointer">
+                <span className="text-slate-700">|</span>
+                <button type="button" onClick={() => toggleStageSelection('sew')} className="hover:underline text-purple-300 font-bold cursor-pointer">
                   {isUz ? 'Tikuv' : 'Пошив'}:{activeRowObj.qtySewing}
                 </button>
-                <span className="text-slate-300">|</span>
-                <button type="button" onClick={() => toggleStageSelection('pack')} className="hover:underline text-emerald-700 font-bold cursor-pointer">
+                <span className="text-slate-700">|</span>
+                <button type="button" onClick={() => toggleStageSelection('pack')} className="hover:underline text-emerald-300 font-bold cursor-pointer">
                   {isUz ? 'Qad' : 'Упак'}:{activeRowObj.qtyPackaging}
                 </button>
               </div>
             )}
 
             {hasUnsavedChanges ? (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-100 border border-amber-400 text-amber-950 font-bold text-[11px]">
-                <Sparkles className="w-3 h-3 text-amber-700" />
-                <span>{isUz ? 'Saqlanmagan (Ctrl+S)' : 'Не сохранено (Ctrl+S)'}</span>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-200 font-bold text-[11px]">
+                <Sparkles className="w-3 h-3 text-amber-300" />
+                <span>{isUz ? 'Qoralama • Saqlash bosing' : 'Черновик • Нажмите Сохранить'}</span>
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-100 border border-emerald-400 text-emerald-900 font-bold text-[11px]">
-                <CheckCircle2 className="w-3 h-3 text-emerald-700" />
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 font-bold text-[11px]">
+                <CheckCircle2 className="w-3 h-3 text-emerald-300" />
                 <span>
                   {lastSavedAt
                     ? isUz
@@ -1224,26 +1410,26 @@ export default function OrdersExcelGrid({
           onScroll={() => {
             if (colorDropdown) setColorDropdown(null);
           }}
-          className="overflow-x-auto max-h-[68vh] overflow-y-auto"
+          className="overflow-x-auto max-h-[68vh] overflow-y-auto bg-[#0a1326]"
         >
           <table className="w-full border-collapse text-xs font-sans select-none">
             <thead className="sticky top-0 z-20 shadow-xs">
               {/* Заголовки столбцов Excel (A, B, C...) */}
-              <tr className="bg-[#e5e7eb] text-slate-600 text-[10px] font-mono font-bold select-none">
-                <th className="border border-slate-300 px-1.5 py-0.5 w-9 text-center bg-[#d1d5db]">#</th>
+              <tr className="bg-[#0f172a] text-slate-400 text-[10px] font-mono font-bold select-none">
+                <th className="border border-slate-700 px-1.5 py-0.5 w-9 text-center bg-slate-900">#</th>
                 {editableColumns.map((col, idx) => {
                   const colHighlighted =
                     normRange ? idx >= normRange.minC && idx <= normRange.maxC : activeCellCoord?.c === idx;
                   return (
                     <React.Fragment key={`xl-let-${col.key}`}>
                       {isMultiStage && idx === 7 && (
-                        <th className="border border-slate-300 px-1 py-0.5 text-center bg-[#e5e7eb] text-slate-500">
+                        <th className="border border-slate-700 px-1 py-0.5 text-center bg-[#0f172a] text-slate-500">
                           •
                         </th>
                       )}
                       <th
-                        className={`border border-slate-300 px-1 py-0.5 text-center ${
-                          colHighlighted ? 'bg-blue-200 text-blue-950' : ''
+                        className={`border border-slate-700 px-1 py-0.5 text-center ${
+                          colHighlighted ? 'bg-cyan-950 text-cyan-300' : ''
                         }`}
                       >
                         {getExcelColLetter(idx)}
@@ -1251,36 +1437,36 @@ export default function OrdersExcelGrid({
                     </React.Fragment>
                   );
                 })}
-                <th className="border border-slate-300 px-1 py-0.5 text-center">Σ</th>
-                <th className="border border-slate-300 px-1 py-0.5 text-center">{isUz ? 'Qol' : 'Ост'}</th>
-                <th className="border border-slate-300 px-1 py-0.5 text-center">%</th>
-                <th className="border border-slate-300 px-1 py-0.5 text-center">—</th>
+                <th className="border border-slate-700 px-1 py-0.5 text-center">Σ</th>
+                <th className="border border-slate-700 px-1 py-0.5 text-center">{isUz ? 'Qol' : 'Ост'}</th>
+                <th className="border border-slate-700 px-1 py-0.5 text-center">%</th>
+                <th className="border border-slate-700 px-1 py-0.5 text-center">—</th>
               </tr>
 
               {/* Названия колонок */}
-              <tr className="bg-[#f8fafc] text-slate-900 font-black text-[11px] uppercase tracking-tight">
-                <th className="border border-slate-400 px-2 py-2 bg-[#e2e8f0] text-center">№</th>
-                <th className="border border-slate-400 px-2 py-2 min-w-[118px] text-left">{isUz ? 'Oy' : 'Месяц'}</th>
-                <th className="border border-slate-400 px-2 py-2 min-w-[115px] text-left">{isUz ? 'Brend' : 'Бренд'}</th>
-                <th className="border border-slate-400 px-2 py-2 min-w-[115px] text-left">{isUz ? 'Zakaz №' : 'Заказ №'}</th>
-                <th className="border border-slate-400 px-2 py-2 min-w-[130px] text-left">{isUz ? 'Model' : 'Модель'}</th>
-                <th className="border border-slate-400 px-2 py-2 min-w-[105px] text-left">{isUz ? 'Rang' : 'Цвет'}</th>
-                <th className="border border-slate-400 px-2 py-2 min-w-[88px] text-left">{isUz ? 'Artikul' : 'Артикул'}</th>
-                <th className="border border-slate-400 px-2 py-2 min-w-[82px] text-center">{isUz ? 'Rost' : 'Рост'}</th>
+              <tr className="bg-slate-900 text-slate-100 font-black text-[11px] uppercase tracking-tight">
+                <th className="border border-slate-700 px-2 py-2 bg-slate-950 text-center text-slate-300">№</th>
+                <th className="border border-slate-700 px-2 py-2 min-w-[125px] text-left">{isUz ? 'Oy' : 'Месяц'}</th>
+                <th className="border border-slate-700 px-2 py-2 min-w-[115px] text-left">{isUz ? 'Brend' : 'Бренд'}</th>
+                <th className="border border-slate-700 px-2 py-2 min-w-[115px] text-left">{isUz ? 'Zakaz №' : 'Заказ №'}</th>
+                <th className="border border-slate-700 px-2 py-2 min-w-[130px] text-left">{isUz ? 'Model' : 'Модель'}</th>
+                <th className="border border-slate-700 px-2 py-2 min-w-[105px] text-left">{isUz ? 'Rang' : 'Цвет'}</th>
+                <th className="border border-slate-700 px-2 py-2 min-w-[88px] text-left">{isUz ? 'Artikul' : 'Артикул'}</th>
+                <th className="border border-slate-700 px-2 py-2 min-w-[82px] text-center">{isUz ? 'Rost' : 'Рост'}</th>
                 {isMultiStage && (
-                  <th className="border border-slate-400 px-2 py-2 min-w-[86px] text-center bg-slate-200 text-slate-900">
+                  <th className="border border-slate-700 px-2 py-2 min-w-[86px] text-center bg-slate-950 text-cyan-300">
                     {isUz ? 'Bosqich' : 'Этап'}
                   </th>
                 )}
                 {visibleSizes.map(sz => (
                   <th
                     key={`xl-h-${sz}`}
-                    className={`border border-slate-400 px-1.5 py-2 min-w-[58px] text-center font-black ${
-                      isMultiStage ? 'bg-slate-100 text-slate-950' : activeStageMeta.colHdrCls
+                    className={`border border-slate-700 px-1.5 py-2 min-w-[58px] text-center font-black ${
+                      isMultiStage ? 'bg-slate-900 text-white' : activeStageMeta.colHdrCls
                     }`}
                   >
                     <div>{sz}</div>
-                    <div className="text-[9px] font-bold opacity-75 normal-case">
+                    <div className="text-[9px] font-bold opacity-80 normal-case">
                       {isMultiStage
                         ? `${selectedStages.length} ${isUz ? 'bosqich' : 'эт.'}`
                         : isUz
@@ -1290,28 +1476,28 @@ export default function OrdersExcelGrid({
                   </th>
                 ))}
                 <th
-                  className={`border border-slate-400 px-2.5 py-2 min-w-[74px] text-center font-black ${
-                    isMultiStage ? 'bg-slate-200 text-slate-950' : activeStageMeta.totalCls
+                  className={`border border-slate-700 px-2.5 py-2 min-w-[74px] text-center font-black ${
+                    isMultiStage ? 'bg-slate-950 text-white' : activeStageMeta.totalCls
                   }`}
                 >
                   {isUz ? 'JAMI' : 'ВСЕГО'}
                 </th>
-                <th className="border border-slate-400 px-2 py-2 min-w-[62px] text-center text-rose-800 bg-rose-50">
+                <th className="border border-slate-700 px-2 py-2 min-w-[62px] text-center text-rose-300 bg-rose-950/60">
                   {isUz ? 'Brak' : 'Брак'}
                 </th>
-                <th className="border border-slate-400 px-2 py-2 min-w-[68px] text-center text-emerald-900 bg-emerald-50">
+                <th className="border border-slate-700 px-2 py-2 min-w-[68px] text-center text-emerald-300 bg-emerald-950/60">
                   {isUz ? "Jo'nat." : 'Отгр.'}
                 </th>
-                <th className="border border-slate-400 px-2 py-2 min-w-[68px] text-center text-indigo-900 bg-indigo-50">
+                <th className="border border-slate-700 px-2 py-2 min-w-[68px] text-center text-indigo-300 bg-indigo-950/60">
                   {isUz ? 'Qoldiq' : 'Остаток'}
                 </th>
-                <th className="border border-slate-400 px-2 py-2 min-w-[56px] text-center bg-emerald-50 text-emerald-950">
+                <th className="border border-slate-700 px-2 py-2 min-w-[56px] text-center bg-emerald-950/50 text-emerald-300">
                   {isUz ? 'Yop%' : 'Закр%'}
                 </th>
-                <th className="border border-slate-400 px-2 py-2 min-w-[125px] text-left">
+                <th className="border border-slate-700 px-2 py-2 min-w-[125px] text-left">
                   {isUz ? 'Izoh' : 'Примечание'}
                 </th>
-                <th className="border border-slate-400 px-2 py-2 min-w-[80px] text-center">
+                <th className="border border-slate-700 px-2 py-2 min-w-[80px] text-center">
                   {isUz ? 'Amallar' : 'Действия'}
                 </th>
               </tr>
@@ -1322,15 +1508,15 @@ export default function OrdersExcelGrid({
                 <tr>
                   <td
                     colSpan={editableColumns.length + (isMultiStage ? 6 : 5)}
-                    className="border border-slate-300 px-6 py-12 text-center bg-slate-50"
+                    className="border border-slate-700 px-6 py-12 text-center bg-[#0b1529]"
                   >
                     <div className="max-w-md mx-auto space-y-3">
-                      <p className="text-sm font-black text-slate-800">
+                      <p className="text-sm font-black text-white">
                         {rows.length === 0
                           ? (isUz ? 'Buyurtmalar jadvali hozircha bo‘sh' : 'Таблица заказов пока пуста')
                           : (isUz ? "Tanlangan filtr bo'yicha qator topilmadi" : 'По выбранному фильтру строки не найдены')}
                       </p>
-                      <p className="text-xs text-slate-600">
+                      <p className="text-xs text-slate-400">
                         {isUz
                           ? 'Yangi qator qo‘shing yoki Excel’dan Ctrl+V orqali ma’lumotlarni joylang.'
                           : 'Добавьте первую строку заказа прямо в таблицу или вставьте данные через Ctrl+V.'}
@@ -1393,15 +1579,16 @@ export default function OrdersExcelGrid({
                       tdBgCls?: string;
                       rowSpan?: number;
                       isColorField?: boolean;
+                      isMonthField?: boolean;
                     }
                   ) => {
                     const isActive = activeCellCoord?.r === rIdx && activeCellCoord?.c === cIdx;
                     const inRange = isCellInRange(rIdx, cIdx);
                     const isMultiRange = inRange && selectedCellCount > 1 && normRange !== null;
-                    const topEdge = isMultiRange && rIdx === normRange!.minR ? 'border-t-2 border-t-blue-600' : '';
-                    const botEdge = isMultiRange && rIdx === normRange!.maxR ? 'border-b-2 border-b-blue-600' : '';
-                    const leftEdge = isMultiRange && cIdx === normRange!.minC ? 'border-l-2 border-l-blue-600' : '';
-                    const rightEdge = isMultiRange && cIdx === normRange!.maxC ? 'border-r-2 border-r-blue-600' : '';
+                    const topEdge = isMultiRange && rIdx === normRange!.minR ? 'border-t-2 border-t-cyan-400' : '';
+                    const botEdge = isMultiRange && rIdx === normRange!.maxR ? 'border-b-2 border-b-cyan-400' : '';
+                    const leftEdge = isMultiRange && cIdx === normRange!.minC ? 'border-l-2 border-l-cyan-400' : '';
+                    const rightEdge = isMultiRange && cIdx === normRange!.maxC ? 'border-r-2 border-r-cyan-400' : '';
 
                     return (
                       <td
@@ -1413,11 +1600,11 @@ export default function OrdersExcelGrid({
                             setActiveCellCoord({ r: rIdx, c: cIdx });
                           }
                         }}
-                        className={`p-0 border border-slate-300 align-middle ${opts?.tdBgCls || ''} ${
+                        className={`p-0 border border-slate-700/80 align-middle ${opts?.tdBgCls || ''} ${
                           isMultiRange
-                            ? `bg-sky-100/80 ${topEdge} ${botEdge} ${leftEdge} ${rightEdge}`
+                            ? `bg-cyan-500/20 ${topEdge} ${botEdge} ${leftEdge} ${rightEdge}`
                             : isActive
-                            ? 'ring-2 ring-inset ring-blue-600 bg-sky-50/70'
+                            ? 'ring-2 ring-inset ring-cyan-400 bg-cyan-500/15'
                             : ''
                         }`}
                       >
@@ -1471,6 +1658,16 @@ export default function OrdersExcelGrid({
                             if (opts?.isColorField) {
                               setColorDropdown(null);
                             }
+                            if (opts?.isMonthField) {
+                              if (cancelMonthEscapeRef.current) {
+                                cancelMonthEscapeRef.current = false;
+                                setMonthDraft(null);
+                                return;
+                              }
+                              if (monthDraft?.rowId === row.id) {
+                                commitMonthDraft(row.id, monthDraft.value);
+                              }
+                            }
                           }}
                           onDoubleClick={() => {
                             manualCaretRef.current = true;
@@ -1478,9 +1675,9 @@ export default function OrdersExcelGrid({
                           onChange={e => onChangeVal(e.target.value)}
                           onKeyDown={e => handleCellKeyDown(e, rIdx, cIdx)}
                           onPaste={e => handleCellPaste(e, rIdx, cIdx)}
-                          className={`w-full px-1.5 py-1.5 bg-transparent focus:outline-none text-xs ${
+                          className={`w-full px-1.5 py-1.5 bg-transparent focus:outline-none text-xs placeholder:text-slate-600 ${
                             opts?.align === 'center' ? 'text-center' : 'text-left'
-                          } ${opts?.extraInputCls || 'text-slate-950 font-semibold'}`}
+                          } ${opts?.extraInputCls || 'text-slate-100 font-semibold'}`}
                         />
                       </td>
                     );
@@ -1495,7 +1692,7 @@ export default function OrdersExcelGrid({
                     <tr
                       key={`${row.id}-${stage}`}
                       onClick={() => onSelectRow(row.id)}
-                      className={`${isRowSelected ? 'bg-amber-50/65' : 'bg-white hover:bg-slate-50/90'} ${
+                      className={`${isRowSelected ? 'bg-amber-500/10' : 'bg-[#0b1529] hover:bg-slate-800/60'} ${
                         isMultiStage && isLastSubRow ? 'border-b-2 border-b-slate-500' : ''
                       }`}
                     >
@@ -1503,8 +1700,8 @@ export default function OrdersExcelGrid({
                         <>
                           <td
                             rowSpan={rowSpanCount > 1 ? rowSpanCount : undefined}
-                            className={`border border-slate-300 px-1.5 py-1.5 text-center font-mono text-[11px] font-bold select-none align-middle ${
-                              isRowSelected ? 'bg-amber-200 text-slate-950' : 'bg-[#f1f5f9] text-slate-600'
+                            className={`border border-slate-700/80 px-1.5 py-1.5 text-center font-mono text-[11px] font-bold select-none align-middle ${
+                              isRowSelected ? 'bg-amber-500/30 text-amber-200' : 'bg-slate-900 text-slate-400'
                             }`}
                           >
                             {orderIdx + 1}
@@ -1513,57 +1710,68 @@ export default function OrdersExcelGrid({
                           {renderEditableCell(
                             0,
                             'month',
-                            row.month || DEFAULT_MONTHS[0],
-                            v => onUpdateRowField(row.id, 'month', v),
-                            { listId: 'excel-months-datalist', extraInputCls: 'font-semibold text-cyan-900', rowSpan: rowSpanCount }
+                            monthDraft?.rowId === row.id ? monthDraft.value : (row.month || ''),
+                            v => {
+                              setMonthDraft({ rowId: row.id, value: v });
+                              if (monthsList.includes(v)) {
+                                onUpdateRowField(row.id, 'month', v);
+                              }
+                            },
+                            {
+                              listId: 'excel-months-datalist',
+                              placeholder: '01/27',
+                              extraInputCls: 'font-semibold text-cyan-300',
+                              rowSpan: rowSpanCount,
+                              isMonthField: true
+                            }
                           )}
                           {renderEditableCell(
                             1,
                             'brand',
                             row.brand || '',
                             v => onUpdateRowField(row.id, 'brand', v),
-                            { listId: 'excel-brands-datalist', placeholder: isUz ? 'Brend' : 'Бренд', extraInputCls: 'font-bold text-indigo-950', rowSpan: rowSpanCount }
+                            { listId: 'excel-brands-datalist', placeholder: isUz ? 'Brend' : 'Бренд', extraInputCls: 'font-bold text-indigo-300', rowSpan: rowSpanCount }
                           )}
                           {renderEditableCell(
                             2,
                             'orderNo',
                             row.orderNo || '',
                             v => onUpdateRowField(row.id, 'orderNo', v),
-                            { placeholder: isUz ? 'Zakaz №' : '№ заказа', extraInputCls: 'font-mono font-black text-slate-950', rowSpan: rowSpanCount }
+                            { placeholder: isUz ? 'Zakaz №' : '№ заказа', extraInputCls: 'font-mono font-black text-white', rowSpan: rowSpanCount }
                           )}
                           {renderEditableCell(
                             3,
                             'model',
                             row.model || '',
                             v => onUpdateRowField(row.id, 'model', v),
-                            { placeholder: isUz ? 'Model' : 'Модель', extraInputCls: 'font-bold text-slate-900', rowSpan: rowSpanCount }
+                            { placeholder: isUz ? 'Model' : 'Модель', extraInputCls: 'font-bold text-slate-100', rowSpan: rowSpanCount }
                           )}
                           {renderEditableCell(
                             4,
                             'color',
                             row.color || '',
                             v => onUpdateRowField(row.id, 'color', v),
-                            { isColorField: true, placeholder: isUz ? 'Rang' : 'Цвет', extraInputCls: 'font-bold text-slate-900', rowSpan: rowSpanCount }
+                            { isColorField: true, placeholder: isUz ? 'Rang' : 'Цвет', extraInputCls: 'font-bold text-slate-100', rowSpan: rowSpanCount }
                           )}
                           {renderEditableCell(
                             5,
                             'colorCode',
                             row.colorCode || '',
                             v => onUpdateRowField(row.id, 'colorCode', v),
-                            { placeholder: isUz ? 'Artikul' : 'Артикул', extraInputCls: 'font-mono text-slate-700', rowSpan: rowSpanCount }
+                            { placeholder: isUz ? 'Artikul' : 'Артикул', extraInputCls: 'font-mono text-slate-300', rowSpan: rowSpanCount }
                           )}
                           {renderEditableCell(
                             6,
                             'rost',
                             row.rost || '',
                             v => onUpdateRowField(row.id, 'rost', v),
-                            { listId: 'excel-rost-datalist', placeholder: isUz ? 'Rost' : 'Рост', align: 'center', extraInputCls: 'font-mono font-bold text-slate-800', rowSpan: rowSpanCount }
+                            { listId: 'excel-rost-datalist', placeholder: isUz ? 'Rost' : 'Рост', align: 'center', extraInputCls: 'font-mono font-bold text-slate-200', rowSpan: rowSpanCount }
                           )}
                         </>
                       )}
 
                       {isMultiStage && (
-                        <td className={`border border-slate-300 px-1.5 py-1 text-center font-black text-[10px] whitespace-nowrap ${stMeta.colHdrCls}`}>
+                        <td className={`border border-slate-700/80 px-1.5 py-1 text-center font-black text-[10px] whitespace-nowrap ${stMeta.colHdrCls}`}>
                           {isUz ? stMeta.labelUz : stMeta.labelRu}
                         </td>
                       )}
@@ -1581,15 +1789,15 @@ export default function OrdersExcelGrid({
                             align: 'center',
                             extraInputCls:
                               stage === 'pack'
-                                ? 'font-mono tabular-nums font-black text-slate-950 placeholder:text-slate-300'
-                                : 'font-mono tabular-nums font-bold text-slate-950 placeholder:text-slate-300',
-                            tdBgCls: stage === 'pack' ? 'bg-yellow-50/70' : ''
+                                ? 'font-mono tabular-nums font-black text-emerald-300 placeholder:text-slate-600'
+                                : 'font-mono tabular-nums font-bold text-white placeholder:text-slate-600',
+                            tdBgCls: stMeta.rowTintCls
                           }
                         );
                       })}
 
                       {/* ВСЕГО для этапа строки */}
-                      <td className={`border border-slate-300 px-2 py-1.5 text-center font-mono tabular-nums font-black ${stMeta.totalCls}`}>
+                      <td className={`border border-slate-700/80 px-2 py-1.5 text-center font-mono tabular-nums font-black ${stMeta.totalCls}`}>
                         {rowStageTotal}
                       </td>
 
@@ -1604,8 +1812,8 @@ export default function OrdersExcelGrid({
                             {
                               placeholder: '0',
                               align: 'center',
-                              tdBgCls: 'bg-rose-50/40',
-                              extraInputCls: 'font-mono tabular-nums font-bold text-rose-700 placeholder:text-rose-200',
+                              tdBgCls: 'bg-rose-950/30',
+                              extraInputCls: 'font-mono tabular-nums font-bold text-rose-300 placeholder:text-rose-800',
                               rowSpan: rowSpanCount
                             }
                           )}
@@ -1619,8 +1827,8 @@ export default function OrdersExcelGrid({
                             {
                               placeholder: '0',
                               align: 'center',
-                              tdBgCls: 'bg-emerald-50/40',
-                              extraInputCls: 'font-mono tabular-nums font-bold text-emerald-800 placeholder:text-emerald-200',
+                              tdBgCls: 'bg-emerald-950/30',
+                              extraInputCls: 'font-mono tabular-nums font-bold text-emerald-300 placeholder:text-emerald-800',
                               rowSpan: rowSpanCount
                             }
                           )}
@@ -1628,7 +1836,7 @@ export default function OrdersExcelGrid({
                           {/* Остаток на складе */}
                           <td
                             rowSpan={rowSpanCount > 1 ? rowSpanCount : undefined}
-                            className="border border-slate-300 px-2 py-1.5 text-center font-mono tabular-nums font-black bg-indigo-50/60 text-indigo-950 align-middle"
+                            className="border border-slate-700/80 px-2 py-1.5 text-center font-mono tabular-nums font-black bg-indigo-950/40 text-indigo-200 align-middle"
                           >
                             {row.qtyStock}
                           </td>
@@ -1636,7 +1844,7 @@ export default function OrdersExcelGrid({
                           {/* Закр % */}
                           <td
                             rowSpan={rowSpanCount > 1 ? rowSpanCount : undefined}
-                            className="border border-slate-300 px-1.5 py-1.5 text-center font-mono tabular-nums font-black text-[11px] bg-emerald-50/70 text-emerald-900 align-middle"
+                            className="border border-slate-700/80 px-1.5 py-1.5 text-center font-mono tabular-nums font-black text-[11px] bg-emerald-950/40 text-emerald-300 align-middle"
                           >
                             {row.percent}%
                           </td>
@@ -1647,20 +1855,20 @@ export default function OrdersExcelGrid({
                             'notes',
                             row.notes || '',
                             v => onUpdateRowField(row.id, 'notes', v),
-                            { placeholder: isUz ? 'Izoh...' : 'Примечание...', extraInputCls: 'text-slate-700', rowSpan: rowSpanCount }
+                            { placeholder: isUz ? 'Izoh...' : 'Примечание...', extraInputCls: 'text-slate-200', rowSpan: rowSpanCount }
                           )}
 
                           {/* Действия */}
                           <td
                             rowSpan={rowSpanCount > 1 ? rowSpanCount : undefined}
-                            className="border border-slate-300 px-1.5 py-1 text-center align-middle"
+                            className="border border-slate-700/80 px-1.5 py-1 text-center align-middle"
                             onClick={e => e.stopPropagation()}
                           >
                             <div className="flex items-center justify-center gap-1">
                               <button
                                 type="button"
                                 onClick={() => handleAddInlineRow(row)}
-                                className="p-1 rounded bg-indigo-100 hover:bg-indigo-600 text-indigo-800 hover:text-white cursor-pointer"
+                                className="p-1 rounded bg-indigo-500/20 hover:bg-indigo-600 text-indigo-300 hover:text-white cursor-pointer"
                                 title={isUz ? "Yangi rang/rost uchun zakazni nusxalash" : 'Дублировать заказ для нового цвета/роста'}
                               >
                                 <CopyPlus className="w-3 h-3" />
@@ -1673,8 +1881,8 @@ export default function OrdersExcelGrid({
                                 }}
                                 className={`p-1 rounded cursor-pointer ${
                                   hasPhoto
-                                    ? 'bg-amber-200 text-amber-950'
-                                    : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                                    ? 'bg-amber-500/30 text-amber-200 border border-amber-400/50'
+                                    : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
                                 }`}
                                 title={isUz ? 'Model rasmi / eskizi' : 'Фото / эскиз модели'}
                               >
@@ -1689,7 +1897,7 @@ export default function OrdersExcelGrid({
                                     setBlankStarterId(`ord-new-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
                                   }
                                 }}
-                                className="p-1 rounded bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white cursor-pointer"
+                                className="p-1 rounded bg-rose-500/20 hover:bg-rose-600 text-rose-300 hover:text-white cursor-pointer"
                                 title={isUz ? "Qatorni o'chirish" : 'Удалить строку'}
                               >
                                 <Trash2 className="w-3 h-3" />
@@ -1711,59 +1919,59 @@ export default function OrdersExcelGrid({
                   const stageSizes = totalsSummary.sizeTotalsByStage[st];
                   const stageGrand = totalsSummary.stageGrandTotals[st];
                   return (
-                    <tr key={`tot-${st}`} className="bg-[#ffff00] text-slate-950 font-black text-xs">
+                    <tr key={`tot-${st}`} className="bg-slate-900 text-amber-200 font-black text-xs border-t-2 border-amber-400/70">
                       {sIdx === 0 && (
                         <td
                           colSpan={8}
                           rowSpan={isMultiStage ? selectedStages.length : undefined}
-                          className="border border-slate-400 px-3 py-2 text-right uppercase align-middle"
+                          className="border border-slate-700 px-3 py-2 text-right uppercase align-middle bg-amber-500/15 text-amber-300"
                         >
                           {isUz ? 'JAMI' : 'ИТОГО'} ({filteredRows.length} {isUz ? 'qator' : 'стр.'}
                           {!isMultiStage && ` • ${isUz ? stMeta.labelUz : stMeta.labelRu}`}):
                         </td>
                       )}
                       {isMultiStage && (
-                        <td className={`border border-slate-400 px-1.5 py-1.5 text-center font-black text-[10px] ${stMeta.colHdrCls}`}>
+                        <td className={`border border-slate-700 px-1.5 py-1.5 text-center font-black text-[10px] ${stMeta.colHdrCls}`}>
                           {isUz ? stMeta.labelUz : stMeta.labelRu}
                         </td>
                       )}
                       {visibleSizes.map(sz => (
-                        <td key={`xl-tot-${st}-${sz}`} className="border border-slate-400 px-1.5 py-1.5 text-center font-mono tabular-nums">
+                        <td key={`xl-tot-${st}-${sz}`} className="border border-slate-700 px-1.5 py-1.5 text-center font-mono tabular-nums bg-slate-950/90 text-white">
                           {stageSizes[sz] > 0 ? stageSizes[sz].toLocaleString() : '0'}
                         </td>
                       ))}
-                      <td className="border border-slate-400 px-2.5 py-1.5 text-center font-mono tabular-nums text-sm">
+                      <td className="border border-slate-700 px-2.5 py-1.5 text-center font-mono tabular-nums text-sm bg-amber-500/20 text-amber-200">
                         {stageGrand.toLocaleString()}
                       </td>
                       {sIdx === 0 && (
                         <>
                           <td
                             rowSpan={isMultiStage ? selectedStages.length : undefined}
-                            className="border border-slate-400 px-2 py-2 text-center font-mono tabular-nums text-rose-800 align-middle"
+                            className="border border-slate-700 px-2 py-2 text-center font-mono tabular-nums text-rose-300 bg-rose-950/40 align-middle"
                           >
                             {totalsSummary.totalDefect.toLocaleString()}
                           </td>
                           <td
                             rowSpan={isMultiStage ? selectedStages.length : undefined}
-                            className="border border-slate-400 px-2 py-2 text-center font-mono tabular-nums text-emerald-900 align-middle"
+                            className="border border-slate-700 px-2 py-2 text-center font-mono tabular-nums text-emerald-300 bg-emerald-950/40 align-middle"
                           >
                             {totalsSummary.totalShipped.toLocaleString()}
                           </td>
                           <td
                             rowSpan={isMultiStage ? selectedStages.length : undefined}
-                            className="border border-slate-400 px-2 py-2 text-center font-mono tabular-nums text-indigo-950 align-middle"
+                            className="border border-slate-700 px-2 py-2 text-center font-mono tabular-nums text-indigo-200 bg-indigo-950/40 align-middle"
                           >
                             {totalsSummary.totalStock.toLocaleString()}
                           </td>
                           <td
                             colSpan={3}
                             rowSpan={isMultiStage ? selectedStages.length : undefined}
-                            className="border border-slate-400 px-2 py-2 text-left text-[11px] font-bold align-middle"
+                            className="border border-slate-700 px-2 py-2 text-left text-[11px] font-bold align-middle bg-slate-950"
                           >
                             <button
                               type="button"
                               onClick={() => handleAddInlineRow()}
-                              className="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-amber-300 rounded font-black inline-flex items-center gap-1 cursor-pointer"
+                              className="px-2.5 py-1 bg-amber-400 hover:bg-amber-300 text-slate-950 rounded font-black inline-flex items-center gap-1 cursor-pointer"
                             >
                               <Plus className="w-3 h-3" />
                               <span>{isUz ? 'Yangi qator' : 'Добавить строку'}</span>

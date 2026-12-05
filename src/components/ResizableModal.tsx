@@ -159,34 +159,24 @@ export const ResizableModal: React.FC<ResizableModalProps> = ({
                 maxHeight: '96vh',
               }
         }
-        className={`${
-          theme === 'light'
-            ? 'bg-white border border-gray-300 text-gray-900'
-            : 'bg-[#111827] border border-slate-700/80 text-white'
-        } rounded-2xl shadow-2xl flex flex-col relative overflow-hidden transition-all duration-75 ${
+        className={`bg-[#0f172a] border border-slate-700/80 text-white rounded-2xl shadow-2xl flex flex-col relative overflow-hidden transition-all duration-75 ${
           isResizing ? 'select-none pointer-events-auto' : ''
         } ${className}`}
       >
         {/* Header Bar */}
-        <div className={`flex items-center justify-between px-5 py-3.5 border-b shrink-0 cursor-default ${
-          theme === 'light'
-            ? 'bg-gray-100 border-gray-300 text-gray-900'
-            : 'bg-slate-900/90 border-slate-800 text-white'
-        }`}>
+        <div className="flex items-center justify-between px-5 py-3.5 border-b shrink-0 cursor-default bg-slate-900/95 border-slate-800 text-white">
           <div className="flex-1 pr-4 min-w-0 flex items-center gap-2">
             {icon && <div className="shrink-0">{icon}</div>}
             <div className="min-w-0">
               {typeof title === 'string' ? (
-                <h3 className={`text-sm sm:text-base font-black uppercase tracking-tight truncate ${
-                  theme === 'light' ? 'text-gray-900' : 'text-white'
-                }`}>
+                <h3 className="text-sm sm:text-base font-black uppercase tracking-tight truncate text-white">
                   {title}
                 </h3>
               ) : (
                 title
               )}
               {subtitle && (
-                <p className={`text-xs mt-0.5 truncate ${theme === 'light' ? 'text-gray-500' : 'text-slate-400'}`}>
+                <p className="text-xs mt-0.5 truncate text-slate-400">
                   {subtitle}
                 </p>
               )}
@@ -200,11 +190,7 @@ export const ResizableModal: React.FC<ResizableModalProps> = ({
             <button
               type="button"
               onClick={toggleMaximize}
-              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                theme === 'light' 
-                  ? 'text-gray-600 hover:text-gray-900 hover:bg-gray-200' 
-                  : 'text-slate-400 hover:text-white hover:bg-slate-800'
-              }`}
+              className="p-1.5 rounded-lg transition-colors cursor-pointer text-slate-400 hover:text-white hover:bg-slate-800"
               title={isMaximized ? "Oyna hajmini tiklash" : "Oynani kattalashtirish"}
             >
               {isMaximized ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
@@ -214,11 +200,7 @@ export const ResizableModal: React.FC<ResizableModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className={`p-1.5 rounded-lg text-base font-black transition-colors cursor-pointer ${
-                theme === 'light' 
-                  ? 'text-gray-600 hover:text-rose-600 hover:bg-gray-200' 
-                  : 'text-slate-400 hover:text-rose-400 hover:bg-slate-800'
-              }`}
+              className="p-1.5 rounded-lg text-base font-black transition-colors cursor-pointer text-slate-400 hover:text-rose-400 hover:bg-slate-800"
               title="Yopish"
             >
               ✕
@@ -227,9 +209,7 @@ export const ResizableModal: React.FC<ResizableModalProps> = ({
         </div>
 
         {/* Modal Content Body */}
-        <div className={`flex-1 overflow-y-auto p-5 text-xs custom-scrollbar ${
-          theme === 'light' ? 'text-gray-800' : 'text-slate-300'
-        }`}>
+        <div className="flex-1 overflow-y-auto p-5 text-xs custom-scrollbar text-slate-200">
           {children}
         </div>
 

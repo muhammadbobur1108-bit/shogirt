@@ -42,6 +42,8 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
 
+import { registerCyrillicFonts } from '../lib/pdfCyrillicFonts';
+import { getBoldPdfTableStyles } from '../lib/pdfTableTheme';
 import { Language } from '../locales';
 import ExcelStageImportModal from './ExcelStageImportModal';
 
@@ -510,17 +512,23 @@ export default function OrderDetailModal({
   };
 
   // Export problems / chat logs to PDF
-  const handleExportIssuesPdf = () => {
+  const handleExportIssuesPdf = async () => {
     try {
       const doc = new jsPDF();
+      const fontName = await registerCyrillicFonts(doc);
+      const issueTheme = getBoldPdfTableStyles(fontName, { bodyFontSize: 9.2, headFontSize: 9.5, cellPadding: 2.5 });
+
+      doc.setFont(fontName, 'bold');
       doc.setFontSize(16);
+      doc.setTextColor(15, 23, 42);
       doc.text(`TEX ERP - Отчет по проблемам и чату заказа`, 14, 18);
-      
+
+      doc.setFont(fontName, 'bold');
       doc.setFontSize(10);
-      doc.setTextColor(100);
+      doc.setTextColor(30, 41, 59);
       doc.text(`MOS Kod: ${order.mosCode || 'N/A'} | Model: ${order.modelCode || 'N/A'} | Buyurtmachi: ${order.brandName || order.customerName || 'N/A'}`, 14, 25);
       doc.text(`Sana: ${new Date().toLocaleString()} | Jami muammolar: ${orderIssues.length}`, 14, 31);
-      
+
       const tableData = orderIssues.map((iss, idx) => [
         (idx + 1).toString(),
         iss.createdAt || '-',
@@ -534,17 +542,19 @@ export default function OrderDetailModal({
       autoTable(doc, {
         startY: 36,
         head: [[
-          '№', 
-          lang === 'uz' ? 'Sana / Vaqt' : 'Дата / Время', 
-          lang === 'uz' ? 'Muallif' : 'Автор', 
-          lang === 'uz' ? 'Lavozim' : 'Должность', 
-          lang === 'uz' ? 'Holat' : 'Статус', 
-          lang === 'uz' ? 'Muammo / Xabar' : 'Описание проблемы / Сообщение', 
+          '№',
+          lang === 'uz' ? 'Sana / Vaqt' : 'Дата / Время',
+          lang === 'uz' ? 'Muallif' : 'Автор',
+          lang === 'uz' ? 'Lavozim' : 'Должность',
+          lang === 'uz' ? 'Holat' : 'Статус',
+          lang === 'uz' ? 'Muammo / Xabar' : 'Описание проблемы / Сообщение',
           lang === 'uz' ? 'Rasm' : 'Фото'
         ]],
         body: tableData,
-        headStyles: { fillColor: [79, 70, 229] },
-        styles: { fontSize: 8, cellPadding: 3 },
+        theme: 'grid',
+        styles: issueTheme.styles,
+        headStyles: issueTheme.headStyles,
+        alternateRowStyles: issueTheme.alternateRowStyles,
         columnStyles: {
           0: { cellWidth: 10 },
           1: { cellWidth: 28 },
@@ -559,7 +569,6 @@ export default function OrderDetailModal({
       doc.save(`Muammolar_${order.mosCode || 'order'}.pdf`);
     } catch (err) {
       console.error('PDF export error:', err);
-      alert(lang === 'uz' ? 'PDF eksportida xatolik yuz berdi' : 'Ошибка при экспорте в PDF');
     }
   };
 

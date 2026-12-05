@@ -37,6 +37,7 @@ import {
   getEffectiveDisplaySizes
 } from '../lib/ordersSizeStore';
 import { registerCyrillicFonts } from '../lib/pdfCyrillicFonts';
+import { getBoldPdfTableStyles } from '../lib/pdfTableTheme';
 import { Language } from '../locales';
 
 interface OrdersMonitoringDashboardProps {
@@ -901,19 +902,21 @@ export default function OrdersMonitoringDashboard({
     try {
       const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
       const fontName = await registerCyrillicFonts(doc);
+      const wideTheme = getBoldPdfTableStyles(fontName, { compact: true, bodyFontSize: 8.2, headFontSize: 8.5, cellPadding: 1.6, halign: 'center' });
+      const stdTheme = getBoldPdfTableStyles(fontName, { compact: true, bodyFontSize: 8.8, headFontSize: 9.0, cellPadding: 1.9 });
 
       doc.setFont(fontName, 'bold');
-      doc.setFontSize(13);
+      doc.setFontSize(14);
       doc.setTextColor(15, 23, 42);
       doc.text(
         isUz ? 'ISHLAB CHIQARISH DASHBOARD — TO‘LIQ HISOBOT' : 'ИНТЕРАКТИВНЫЙ ДАШБОРД — ОБЩИЙ ОТЧЁТ',
-        12,
+        8,
         14
       );
-      doc.setFont(fontName, 'normal');
-      doc.setFontSize(8.5);
-      doc.setTextColor(71, 85, 105);
-      doc.text(getPdfFilterSubtitle(), 12, 20);
+      doc.setFont(fontName, 'bold');
+      doc.setFontSize(9.5);
+      doc.setTextColor(30, 41, 59);
+      doc.text(getPdfFilterSubtitle(), 8, 20.5);
 
       // KPI + Stage Diffs Summary
       autoTable(doc, {
@@ -953,12 +956,13 @@ export default function OrdersMonitoringDashboard({
           ]
         ],
         theme: 'grid',
-        styles: { font: fontName, fontSize: 6.8, halign: 'center' },
-        headStyles: { fillColor: [11, 24, 56], textColor: [255, 255, 255], fontStyle: 'bold' },
-        margin: { left: 8, right: 8 }
+        styles: wideTheme.styles,
+        headStyles: wideTheme.headStyles,
+        alternateRowStyles: wideTheme.alternateRowStyles,
+        margin: { left: 6, right: 6 }
       });
 
-      const afterKpiY = (doc as any).lastAutoTable?.finalY ? (doc as any).lastAutoTable.finalY + 6 : 48;
+      const afterKpiY = (doc as any).lastAutoTable?.finalY ? (doc as any).lastAutoTable.finalY + 7 : 50;
 
       autoTable(doc, {
         startY: afterKpiY,
@@ -991,9 +995,10 @@ export default function OrdersMonitoringDashboard({
           o.statusLabel
         ]),
         theme: 'grid',
-        styles: { font: fontName, fontSize: 7 },
-        headStyles: { fillColor: [13, 31, 71], textColor: [255, 255, 255], fontStyle: 'bold' },
-        margin: { left: 8, right: 8 }
+        styles: stdTheme.styles,
+        headStyles: stdTheme.headStyles,
+        alternateRowStyles: stdTheme.alternateRowStyles,
+        margin: { left: 6, right: 6 }
       });
 
       doc.save(`Dashboard_Umumiy_${new Date().toISOString().split('T')[0]}.pdf`);
@@ -1008,12 +1013,15 @@ export default function OrdersMonitoringDashboard({
     try {
       const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
       const fontName = await registerCyrillicFonts(doc);
+      const stdTheme = getBoldPdfTableStyles(fontName, { bodyFontSize: 9.5, headFontSize: 9.8, cellPadding: 2.2 });
       doc.setFont(fontName, 'bold');
-      doc.setFontSize(13);
-      doc.text(isUz ? 'YILLIK UMUMIY ZAKAZ HOLATI' : 'ГОДОВОЙ СВОД ЗАКАЗОВ', 12, 14);
-      doc.setFont(fontName, 'normal');
-      doc.setFontSize(8.5);
-      doc.text(getPdfFilterSubtitle(), 12, 20);
+      doc.setFontSize(14);
+      doc.setTextColor(15, 23, 42);
+      doc.text(isUz ? 'YILLIK UMUMIY ZAKAZ HOLATI' : 'ГОДОВОЙ СВОД ЗАКАЗОВ', 10, 14);
+      doc.setFont(fontName, 'bold');
+      doc.setFontSize(9.5);
+      doc.setTextColor(30, 41, 59);
+      doc.text(getPdfFilterSubtitle(), 10, 20.5);
 
       autoTable(doc, {
         startY: 25,
@@ -1048,9 +1056,10 @@ export default function OrdersMonitoringDashboard({
           ];
         }),
         theme: 'grid',
-        styles: { font: fontName, fontSize: 8 },
-        headStyles: { fillColor: [11, 24, 56], textColor: [255, 255, 255] },
-        margin: { left: 10, right: 10 }
+        styles: stdTheme.styles,
+        headStyles: stdTheme.headStyles,
+        alternateRowStyles: stdTheme.alternateRowStyles,
+        margin: { left: 8, right: 8 }
       });
       doc.save(`Yillik_Hisobot_${new Date().toISOString().split('T')[0]}.pdf`);
       notifyPdf('Yillik hisobot PDF yuklab olindi!', 'Годовой отчёт PDF скачан!');
@@ -1064,18 +1073,21 @@ export default function OrdersMonitoringDashboard({
     try {
       const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
       const fontName = await registerCyrillicFonts(doc);
+      const stdTheme = getBoldPdfTableStyles(fontName, { bodyFontSize: 9.5, headFontSize: 9.8, cellPadding: 2.2 });
       doc.setFont(fontName, 'bold');
-      doc.setFontSize(13);
+      doc.setFontSize(14);
+      doc.setTextColor(15, 23, 42);
       doc.text(
         isUz
           ? `OYLIK DINAMIKA VA MODEL TAHLILI (${activeChartYear} YIL)`
           : `ПОМЕСЯЧНАЯ ДИНАМИКА И АНАЛИЗ МОДЕЛЕЙ (${activeChartYear} Г.)`,
-        12,
+        10,
         14
       );
-      doc.setFont(fontName, 'normal');
-      doc.setFontSize(8.5);
-      doc.text(getPdfFilterSubtitle(), 12, 20);
+      doc.setFont(fontName, 'bold');
+      doc.setFontSize(9.5);
+      doc.setTextColor(30, 41, 59);
+      doc.text(getPdfFilterSubtitle(), 10, 20.5);
 
       autoTable(doc, {
         startY: 25,
@@ -1100,9 +1112,10 @@ export default function OrdersMonitoringDashboard({
           fmtSpaceInt(m.shipped)
         ]),
         theme: 'grid',
-        styles: { font: fontName, fontSize: 8 },
-        headStyles: { fillColor: [13, 31, 71], textColor: [255, 255, 255] },
-        margin: { left: 10, right: 10 }
+        styles: stdTheme.styles,
+        headStyles: stdTheme.headStyles,
+        alternateRowStyles: stdTheme.alternateRowStyles,
+        margin: { left: 8, right: 8 }
       });
 
       const nextY = (doc as any).lastAutoTable?.finalY ? (doc as any).lastAutoTable.finalY + 8 : 110;
@@ -1111,9 +1124,10 @@ export default function OrdersMonitoringDashboard({
         head: [[isUz ? 'Top-5 Model' : 'Топ-5 Моделей', isUz ? 'Qadoqlangan (dona)' : 'Упаковано (шт)', '%']],
         body: topModelsPieData.map(m => [m.name, fmtSpaceInt(m.value), `${m.pct}%`]),
         theme: 'grid',
-        styles: { font: fontName, fontSize: 8 },
-        headStyles: { fillColor: [16, 185, 129], textColor: [15, 23, 42] },
-        margin: { left: 10, right: 10 }
+        styles: stdTheme.styles,
+        headStyles: stdTheme.headStyles,
+        alternateRowStyles: stdTheme.alternateRowStyles,
+        margin: { left: 8, right: 8 }
       });
 
       doc.save(`Grafiklar_Dinamika_${activeChartYear}.pdf`);
@@ -1128,12 +1142,15 @@ export default function OrdersMonitoringDashboard({
     try {
       const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
       const fontName = await registerCyrillicFonts(doc);
+      const compactTheme = getBoldPdfTableStyles(fontName, { compact: true, bodyFontSize: 8.5, headFontSize: 8.8, cellPadding: 1.6 });
       doc.setFont(fontName, 'bold');
-      doc.setFontSize(13);
-      doc.text(isUz ? "ZAKAZLAR BO'YICHA JADVAL" : 'ТАБЛИЦА ПО ЗАКАЗАМ', 12, 14);
-      doc.setFont(fontName, 'normal');
-      doc.setFontSize(8.5);
-      doc.text(getPdfFilterSubtitle(), 12, 20);
+      doc.setFontSize(14);
+      doc.setTextColor(15, 23, 42);
+      doc.text(isUz ? "ZAKAZLAR BO'YICHA JADVAL" : 'ТАБЛИЦА ПО ЗАКАЗАМ', 8, 14);
+      doc.setFont(fontName, 'bold');
+      doc.setFontSize(9.5);
+      doc.setTextColor(30, 41, 59);
+      doc.text(getPdfFilterSubtitle(), 8, 20.5);
 
       autoTable(doc, {
         startY: 25,
@@ -1187,9 +1204,10 @@ export default function OrdersMonitoringDashboard({
           ])
         ],
         theme: 'grid',
-        styles: { font: fontName, fontSize: 6.8, cellPadding: 1.2 },
-        headStyles: { fillColor: [11, 24, 56], textColor: [255, 255, 255], fontStyle: 'bold' },
-        margin: { left: 8, right: 8 }
+        styles: compactTheme.styles,
+        headStyles: compactTheme.headStyles,
+        alternateRowStyles: compactTheme.alternateRowStyles,
+        margin: { left: 6, right: 6 }
       });
 
       doc.save(`Zakazlar_Jadvali_${new Date().toISOString().split('T')[0]}.pdf`);
@@ -1204,16 +1222,19 @@ export default function OrdersMonitoringDashboard({
     try {
       const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
       const fontName = await registerCyrillicFonts(doc);
+      const compactTheme = getBoldPdfTableStyles(fontName, { compact: true, bodyFontSize: 8.3, headFontSize: 8.6, cellPadding: 1.6 });
       doc.setFont(fontName, 'bold');
-      doc.setFontSize(13);
+      doc.setFontSize(14);
+      doc.setTextColor(15, 23, 42);
       doc.text(
         isUz ? "TANLANGAN ZAKAZ QATORLARI (rang / o'lcham bo'yicha)" : 'СТРОКИ ЗАКАЗОВ (по цвету / росту)',
-        12,
+        8,
         14
       );
-      doc.setFont(fontName, 'normal');
-      doc.setFontSize(8.5);
-      doc.text(getPdfFilterSubtitle(), 12, 20);
+      doc.setFont(fontName, 'bold');
+      doc.setFontSize(9.5);
+      doc.setTextColor(30, 41, 59);
+      doc.text(getPdfFilterSubtitle(), 8, 20.5);
 
       autoTable(doc, {
         startY: 25,
@@ -1258,9 +1279,10 @@ export default function OrdersMonitoringDashboard({
           ];
         }),
         theme: 'grid',
-        styles: { font: fontName, fontSize: 6.5, cellPadding: 1.2 },
-        headStyles: { fillColor: [11, 24, 56], textColor: [255, 255, 255] },
-        margin: { left: 8, right: 8 }
+        styles: compactTheme.styles,
+        headStyles: compactTheme.headStyles,
+        alternateRowStyles: compactTheme.alternateRowStyles,
+        margin: { left: 6, right: 6 }
       });
 
       doc.save(`Zakaz_Qatorlari_${new Date().toISOString().split('T')[0]}.pdf`);
@@ -1275,12 +1297,15 @@ export default function OrdersMonitoringDashboard({
     try {
       const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
       const fontName = await registerCyrillicFonts(doc);
+      const stdTheme = getBoldPdfTableStyles(fontName, { bodyFontSize: 9.5, headFontSize: 9.8, cellPadding: 2.2 });
       doc.setFont(fontName, 'bold');
-      doc.setFontSize(13);
-      doc.text(isUz ? "RAZMERLAR BO'YICHA UMUMIY HISOB JADVALI" : 'СВОДНАЯ ТАБЛИЦА ПО РАЗМЕРАМ', 12, 14);
-      doc.setFont(fontName, 'normal');
-      doc.setFontSize(8.5);
-      doc.text(getPdfFilterSubtitle(), 12, 20);
+      doc.setFontSize(14);
+      doc.setTextColor(15, 23, 42);
+      doc.text(isUz ? "RAZMERLAR BO'YICHA UMUMIY HISOB JADVALI" : 'СВОДНАЯ ТАБЛИЦА ПО РАЗМЕРАМ', 8, 14);
+      doc.setFont(fontName, 'bold');
+      doc.setFontSize(9.5);
+      doc.setTextColor(30, 41, 59);
+      doc.text(getPdfFilterSubtitle(), 8, 20.5);
 
       autoTable(doc, {
         startY: 25,
@@ -1328,9 +1353,10 @@ export default function OrdersMonitoringDashboard({
           ])
         ],
         theme: 'grid',
-        styles: { font: fontName, fontSize: 7.5 },
-        headStyles: { fillColor: [11, 24, 56], textColor: [255, 255, 255] },
-        margin: { left: 8, right: 8 }
+        styles: stdTheme.styles,
+        headStyles: stdTheme.headStyles,
+        alternateRowStyles: stdTheme.alternateRowStyles,
+        margin: { left: 6, right: 6 }
       });
 
       doc.save(`Razmerlar_Umumiy_${new Date().toISOString().split('T')[0]}.pdf`);
@@ -1345,18 +1371,21 @@ export default function OrdersMonitoringDashboard({
     try {
       const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
       const fontName = await registerCyrillicFonts(doc);
+      const compactTheme = getBoldPdfTableStyles(fontName, { compact: true, bodyFontSize: 8.0, headFontSize: 8.3, cellPadding: 1.4 });
       doc.setFont(fontName, 'bold');
-      doc.setFontSize(13);
+      doc.setFontSize(14);
+      doc.setTextColor(15, 23, 42);
       doc.text(
         isUz
           ? "RAZMERLAR BO'YICHA BARCHA ETAP JADVALI (Zakaz, Kroy, Taqsimot, Tikuv, Qadoq, Brak)"
           : 'ТАБЛИЦА РАЗМЕРОВ ПО ВСЕМ ЭТАПАМ (Заказ, Крой, Раздача, Пошив, Упак., Брак)',
-        12,
+        8,
         14
       );
-      doc.setFont(fontName, 'normal');
-      doc.setFontSize(8.5);
-      doc.text(getPdfFilterSubtitle(), 12, 20);
+      doc.setFont(fontName, 'bold');
+      doc.setFontSize(9.5);
+      doc.setTextColor(30, 41, 59);
+      doc.text(getPdfFilterSubtitle(), 8, 20.5);
 
       const activeStgDefs = STAGE_DEFS.filter(s => visibleAllStages.includes(s.key));
       const rowSpanTotal = activeStgDefs.length + (showRemInSizeTable ? 1 : 0);
@@ -1436,9 +1465,10 @@ export default function OrdersMonitoringDashboard({
         head,
         body,
         theme: 'grid',
-        styles: { font: fontName, fontSize: 6.2, cellPadding: 1.0 },
-        headStyles: { fillColor: [11, 24, 56], textColor: [255, 255, 255], fontStyle: 'bold' },
-        margin: { left: 8, right: 8 }
+        styles: compactTheme.styles,
+        headStyles: compactTheme.headStyles,
+        alternateRowStyles: compactTheme.alternateRowStyles,
+        margin: { left: 6, right: 6 }
       });
 
       doc.save(`Razmerlar_Barcha_Etaplar_${new Date().toISOString().split('T')[0]}.pdf`);
@@ -1461,13 +1491,16 @@ export default function OrdersMonitoringDashboard({
     try {
       const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
       const fontName = await registerCyrillicFonts(doc);
+      const wideTheme = getBoldPdfTableStyles(fontName, { compact: true, bodyFontSize: 7.8, headFontSize: 8.1, cellPadding: 1.4 });
 
       doc.setFont(fontName, 'bold');
-      doc.setFontSize(13);
-      doc.text(title, 12, 14);
-      doc.setFont(fontName, 'normal');
-      doc.setFontSize(8.5);
-      doc.text(getPdfFilterSubtitle(), 12, 20);
+      doc.setFontSize(14);
+      doc.setTextColor(15, 23, 42);
+      doc.text(title, 6, 14);
+      doc.setFont(fontName, 'bold');
+      doc.setFontSize(9.5);
+      doc.setTextColor(30, 41, 59);
+      doc.text(getPdfFilterSubtitle(), 6, 20.5);
 
       let sCut = 0;
       let sDist = 0;
@@ -1549,8 +1582,9 @@ export default function OrdersMonitoringDashboard({
           })
         ],
         theme: 'grid',
-        styles: { font: fontName, fontSize: 5.5, cellPadding: 0.9 },
-        headStyles: { fillColor: [11, 24, 56], textColor: [255, 255, 255], fontStyle: 'bold' },
+        styles: wideTheme.styles,
+        headStyles: wideTheme.headStyles,
+        alternateRowStyles: wideTheme.alternateRowStyles,
         margin: { left: 5, right: 5 }
       });
 

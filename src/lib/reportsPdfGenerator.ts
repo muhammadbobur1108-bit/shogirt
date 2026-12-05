@@ -1,6 +1,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { Order, DefectItem } from '../types';
+import { getBoldPdfTableStyles } from './pdfTableTheme';
 import { Language } from '../locales';
 
 interface GenerateReportPdfParams {
@@ -306,28 +307,15 @@ export async function generateProductionReportPdf({
     d.defectCount > 0 ? d.defectCount.toString() : '-'
   ]);
 
+  const stdTheme = getBoldPdfTableStyles(fontName, { bodyFontSize: 8.8, headFontSize: 9.0, cellPadding: 1.8 });
   autoTable(doc, {
     startY: currentY,
     head: trendTableHead,
     body: trendRows,
     theme: 'grid',
-    styles: {
-      font: fontName,
-      fontSize: 7,
-      cellPadding: 1.5,
-      textColor: [30, 41, 59],
-      lineColor: [226, 232, 240],
-      lineWidth: 0.1
-    },
-    headStyles: {
-      fillColor: [15, 23, 42],
-      textColor: [255, 255, 255],
-      fontStyle: 'bold',
-      fontSize: 7
-    },
-    alternateRowStyles: {
-      fillColor: [248, 250, 252]
-    },
+    styles: stdTheme.styles,
+    headStyles: stdTheme.headStyles,
+    alternateRowStyles: stdTheme.alternateRowStyles,
     margin: { left: margin, right: margin }
   });
 
@@ -391,21 +379,9 @@ export async function generateProductionReportPdf({
       head: ordersTableHead,
       body: ordersRows,
       theme: 'grid',
-      styles: {
-        font: fontName,
-        fontSize: 6.5,
-        cellPadding: 1.5,
-        textColor: [30, 41, 59]
-      },
-      headStyles: {
-        fillColor: [30, 41, 59],
-        textColor: [255, 255, 255],
-        fontStyle: 'bold',
-        fontSize: 7
-      },
-      alternateRowStyles: {
-        fillColor: [248, 250, 252]
-      },
+      styles: stdTheme.styles,
+      headStyles: stdTheme.headStyles,
+      alternateRowStyles: stdTheme.alternateRowStyles,
       margin: { left: margin, right: margin }
     });
 
@@ -454,20 +430,9 @@ export async function generateProductionReportPdf({
       head: deptHead,
       body: deptBody,
       theme: 'grid',
-      styles: {
-        font: fontName,
-        fontSize: 7.5,
-        cellPadding: 2,
-        textColor: [30, 41, 59]
-      },
-      headStyles: {
-        fillColor: [15, 23, 42],
-        textColor: [255, 255, 255],
-        fontStyle: 'bold'
-      },
-      alternateRowStyles: {
-        fillColor: [248, 250, 252]
-      },
+      styles: stdTheme.styles,
+      headStyles: stdTheme.headStyles,
+      alternateRowStyles: stdTheme.alternateRowStyles,
       margin: { left: margin, right: margin }
     });
 

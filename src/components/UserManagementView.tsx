@@ -425,12 +425,12 @@ export default function UserManagementView({
       )}
 
       {/* Header */}
-      <div className="bg-white p-5 rounded-xl border border-gray-150 shadow-xs flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+      <div className="bg-slate-900/90 backdrop-blur-md p-5 rounded-xl border border-slate-700/80 shadow-xl flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
-          <h3 className="font-extrabold text-gray-900 text-lg uppercase tracking-tight flex items-center">
-            <Users className="w-5 h-5 mr-2 text-indigo-600" /> {t.userManagement}
+          <h3 className="font-extrabold text-white text-lg uppercase tracking-tight flex items-center">
+            <Users className="w-5 h-5 mr-2 text-indigo-400" /> {t.userManagement}
           </h3>
-          <p className="text-xs text-gray-500 mt-1">{usrT.subTitle}</p>
+          <p className="text-xs text-slate-400 mt-1">{usrT.subTitle}</p>
         </div>
         
         <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
@@ -450,7 +450,7 @@ export default function UserManagementView({
               }
               fileInputRef.current?.click();
             }}
-            className="bg-slate-800 hover:bg-slate-700 border border-slate-200 text-slate-100 font-bold text-xs px-3 py-2 rounded-xl flex items-center shadow-xs cursor-pointer gap-1.5 transition-colors"
+            className="bg-slate-800 hover:bg-slate-700 border border-slate-600/80 text-slate-100 font-bold text-xs px-3 py-2 rounded-xl flex items-center shadow-xs cursor-pointer gap-1.5 transition-colors"
           >
             <Upload className="w-3.5 h-3.5 text-indigo-400" />
             {usrT.excelImport}
@@ -459,7 +459,7 @@ export default function UserManagementView({
           {/* Excel Export button */}
           <button 
             onClick={handleExportExcel}
-            className="bg-slate-800 hover:bg-slate-700 border border-slate-200 text-slate-100 font-bold text-xs px-3 py-2 rounded-xl flex items-center shadow-xs cursor-pointer gap-1.5 transition-colors"
+            className="bg-slate-800 hover:bg-slate-700 border border-slate-600/80 text-slate-100 font-bold text-xs px-3 py-2 rounded-xl flex items-center shadow-xs cursor-pointer gap-1.5 transition-colors"
           >
             <Download className="w-3.5 h-3.5 text-emerald-400" />
             {usrT.excelExport}
@@ -468,7 +468,7 @@ export default function UserManagementView({
           {/* Print button */}
           <button 
             onClick={handlePrint}
-            className="bg-slate-800 hover:bg-slate-700 border border-slate-200 text-slate-100 font-bold text-xs px-3 py-2 rounded-xl flex items-center shadow-xs cursor-pointer gap-1.5 transition-colors"
+            className="bg-slate-800 hover:bg-slate-700 border border-slate-600/80 text-slate-100 font-bold text-xs px-3 py-2 rounded-xl flex items-center shadow-xs cursor-pointer gap-1.5 transition-colors"
           >
             <Printer className="w-3.5 h-3.5 text-sky-400" />
             {usrT.printBtn}
@@ -476,10 +476,10 @@ export default function UserManagementView({
 
           <button
             onClick={openAddModal}
-            className={`font-bold text-xs px-4 py-2.5 rounded-lg flex items-center shadow-xs cursor-pointer justify-center transition-transform hover:scale-[1.01] ${
+            className={`font-bold text-xs px-4 py-2.5 rounded-xl flex items-center shadow-xs cursor-pointer justify-center transition-all ${
               isSuperAdmin 
-                ? 'bg-indigo-600 hover:bg-indigo-700 text-white' 
-                : 'bg-gray-300 text-gray-500 cursor-not-allowed'
+                ? 'bg-indigo-600 hover:bg-indigo-500 text-white border border-indigo-400/50' 
+                : 'bg-slate-800 text-slate-500 border border-slate-700 cursor-not-allowed'
             }`}
           >
             <UserPlus className="w-4 h-4 mr-1.5" /> {usrT.addBtn}
@@ -494,50 +494,50 @@ export default function UserManagementView({
           const userAllowedTabs = user.allowedTabs || ALL_SYSTEM_TABS.map(t => t.id);
 
           return (
-            <div key={user.id} className="bg-white p-5 rounded-xl border border-gray-150 shadow-xs flex flex-col justify-between space-y-4 hover:shadow-md transition-all">
+            <div key={user.id} className="bg-slate-900/90 backdrop-blur-md p-5 rounded-xl border border-slate-700/80 shadow-xl flex flex-col justify-between space-y-4 hover:border-indigo-500/50 transition-all">
               
               <div className="space-y-3">
-                <div className="flex items-start justify-between">
-                  <div>
-                    <h4 className="text-xs font-black text-gray-900 flex items-center gap-1.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h4 className="text-xs font-black text-white flex items-center gap-1.5 truncate">
                       {user.fullName}
                       {user.role === 'super_admin' && (
-                        <Shield className="w-3.5 h-3.5 text-amber-500 shrink-0" title="Super Admin" />
+                        <Shield className="w-3.5 h-3.5 text-amber-400 shrink-0" title="Super Admin" />
                       )}
                     </h4>
-                    <span className="text-[10px] text-indigo-600 font-mono font-bold">@{user.username}</span>
+                    <span className="text-[11px] text-cyan-400 font-mono font-bold">@{user.username}</span>
                   </div>
 
-                  <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-md border uppercase ${
+                  <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-md border uppercase shrink-0 ${
                     user.role === 'super_admin'
-                      ? 'bg-amber-100 text-amber-900 border-amber-300 font-black'
+                      ? 'bg-amber-500/20 text-amber-300 border-amber-500/40 font-black'
                       : user.role === 'admin' 
-                        ? 'bg-purple-50 text-purple-700 border-purple-200' 
+                        ? 'bg-purple-500/20 text-purple-300 border-purple-500/40' 
                         : user.role === 'bichuvchi'
-                          ? 'bg-amber-50 text-amber-700 border-amber-200'
+                          ? 'bg-amber-500/15 text-amber-200 border-amber-500/30'
                           : user.role === 'tikuvchi'
-                            ? 'bg-rose-50 text-rose-700 border-rose-200'
+                            ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
                             : user.role === 'printer'
-                              ? 'bg-blue-50 text-blue-700 border-blue-200'
-                              : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                              : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
                   }`}>
                     {getRoleLabel(user.role)}
                   </span>
                 </div>
 
-                <div className="space-y-2 text-xs text-gray-600 border-t border-b border-gray-50 py-3">
+                <div className="space-y-2 text-xs text-slate-300 border-t border-b border-slate-800 py-3">
                   <p className="flex items-center gap-2">
-                    <Phone className="w-3.5 h-3.5 text-gray-400" /> {user.phone}
+                    <Phone className="w-3.5 h-3.5 text-slate-400" /> {user.phone}
                   </p>
                   
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
-                      <Key className="w-3.5 h-3.5 text-indigo-500" /> 
-                      <span>Login/Parol: <strong className="font-mono font-bold text-gray-900 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">{isPinVisible ? user.pin : '••••'}</strong></span>
+                      <Key className="w-3.5 h-3.5 text-indigo-400" /> 
+                      <span>Login/Parol: <strong className="font-mono font-bold text-white bg-slate-950 px-1.5 py-0.5 rounded border border-slate-700 tabular-nums">{isPinVisible ? user.pin : '••••'}</strong></span>
                     </div>
                     <button 
                       onClick={() => handleTogglePin(user.id)}
-                      className="text-[10px] text-indigo-600 font-bold hover:underline cursor-pointer flex items-center gap-0.5"
+                      className="text-[10px] text-cyan-400 font-bold hover:text-cyan-300 cursor-pointer flex items-center gap-1"
                     >
                       {isPinVisible ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
                       {isPinVisible ? usrT.hidePin : usrT.showPin}
@@ -545,16 +545,16 @@ export default function UserManagementView({
                   </div>
 
                   <div className="flex items-center gap-2 pt-0.5">
-                    <Activity className="w-3.5 h-3.5 text-gray-400" />
-                    <span>{usrT.activeStatusLabel}</span>
-                    <span className={`font-bold ${user.activeStatus ? 'text-emerald-600' : 'text-gray-400'}`}>
+                    <Activity className="w-3.5 h-3.5 text-slate-400" />
+                    <span className="text-slate-400">{usrT.activeStatusLabel}</span>
+                    <span className={`font-bold ${user.activeStatus ? 'text-emerald-400' : 'text-slate-500'}`}>
                       {user.activeStatus ? usrT.activeStatusFaol : usrT.activeStatusNofaol}
                     </span>
                   </div>
 
                   {/* Section Access Badges */}
                   <div className="pt-2">
-                    <p className="text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-1">
+                    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
                       {usrT.accessPermissions}
                     </p>
                     <div className="flex flex-wrap gap-1">
@@ -563,10 +563,10 @@ export default function UserManagementView({
                         return (
                           <span 
                             key={tab.id}
-                            className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
                               isAllowed 
-                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200' 
-                                : 'bg-slate-100 text-slate-400 border-slate-200 line-through opacity-60'
+                                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' 
+                                : 'bg-slate-950 text-slate-500 border-slate-800 line-through opacity-70'
                             }`}
                           >
                             {lang === 'uz' ? tab.nameUz : tab.nameRu}
@@ -584,8 +584,8 @@ export default function UserManagementView({
                   onClick={() => openEditModal(user)}
                   className={`text-[10px] font-bold px-2.5 py-1.5 rounded-lg border flex items-center gap-1 cursor-pointer transition-colors ${
                     isSuperAdmin
-                      ? 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border-indigo-200'
-                      : 'bg-gray-100 text-gray-400 border-gray-200'
+                      ? 'bg-indigo-600/20 hover:bg-indigo-600/35 text-indigo-300 border-indigo-500/40'
+                      : 'bg-slate-800 text-slate-500 border-slate-700'
                   }`}
                   title={usrT.editBtn}
                 >
@@ -598,8 +598,8 @@ export default function UserManagementView({
                     onClick={() => handleToggleStatus(user)}
                     className={`text-[10px] font-bold px-2.5 py-1.5 rounded-lg border transition-colors flex items-center gap-1 cursor-pointer ${
                       user.activeStatus 
-                        ? 'bg-gray-50 hover:bg-rose-50 text-gray-600 hover:text-rose-700 border-gray-200 hover:border-rose-200' 
-                        : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
+                        ? 'bg-slate-800 hover:bg-rose-950/70 text-slate-300 hover:text-rose-300 border-slate-700 hover:border-rose-500/40' 
+                        : 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border-emerald-500/40'
                     }`}
                   >
                     {user.activeStatus ? <X className="w-3 h-3" /> : <Check className="w-3 h-3" />}
@@ -613,7 +613,7 @@ export default function UserManagementView({
                         setDeletePasswordError('');
                         setUserToDelete(user);
                       }}
-                      className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg flex items-center justify-center border border-rose-200 cursor-pointer"
+                      className="p-1.5 bg-rose-500/15 hover:bg-rose-600 text-rose-300 hover:text-white rounded-lg flex items-center justify-center border border-rose-500/30 cursor-pointer transition-colors"
                       title={lang === 'uz' ? "O'chirish" : 'Удалить'}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -627,81 +627,81 @@ export default function UserManagementView({
         })}
       </div>
 
-      {/* ==================================== MODAL: ADD / EDIT USER ==================================== */}
+      {/* ==================================== MODAL: ADD / EDIT USER (DARK MODE) ==================================== */}
       {isAddOpen && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 overflow-y-auto animate-fade-in">
-          <div className="bg-white rounded-2xl max-w-xl w-full p-6 shadow-2xl border border-gray-100" id="add-edit-user-modal">
+        <div className="fixed inset-0 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 z-50 overflow-y-auto animate-fade-in">
+          <div className="bg-slate-900 text-slate-100 rounded-2xl max-w-xl w-full p-6 shadow-2xl border border-slate-700/80" id="add-edit-user-modal">
             
-            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <div className="flex items-center gap-2">
-                <Shield className="w-5 h-5 text-indigo-600" />
-                <h3 className="text-xs font-black text-gray-900 uppercase tracking-tight">
+                <Shield className="w-5 h-5 text-indigo-400" />
+                <h3 className="text-xs font-black text-white uppercase tracking-tight">
                   {editingUser ? usrT.modalTitleEdit : usrT.modalTitleAdd}
                 </h3>
               </div>
-              <button onClick={() => setIsAddOpen(false)} className="text-gray-400 hover:text-gray-900 text-lg cursor-pointer">✕</button>
+              <button onClick={() => setIsAddOpen(false)} className="text-slate-400 hover:text-white text-lg cursor-pointer p-1 rounded-lg hover:bg-slate-800">✕</button>
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-4 mt-4 text-xs">
               
               <div className="space-y-1">
-                <label className="block font-bold text-gray-700">{usrT.fullNameLabel}</label>
+                <label className="block font-bold text-slate-300">{usrT.fullNameLabel}</label>
                 <input 
                   type="text"
                   required
                   placeholder={usrT.fullNamePl}
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
-                  className="w-full px-3 py-2 border border-gray-200 rounded-lg text-xs focus:outline-hidden focus:border-indigo-500 font-semibold"
+                  className="w-full px-3 py-2.5 bg-slate-950 border border-slate-700 rounded-lg text-xs text-white placeholder:text-slate-500 focus:outline-hidden focus:border-cyan-400 font-semibold"
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <label className="block font-bold text-gray-700">{usrT.usernameLabel}</label>
+                  <label className="block font-bold text-slate-300">{usrT.usernameLabel}</label>
                   <input 
                     type="text"
                     required
                     placeholder={usrT.usernamePl}
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
-                    className="w-full px-3 py-2 border border-gray-200 rounded-lg text-xs font-mono font-bold focus:outline-hidden focus:border-indigo-500 text-indigo-700"
+                    className="w-full px-3 py-2.5 bg-slate-950 border border-slate-700 rounded-lg text-xs font-mono font-bold focus:outline-hidden focus:border-cyan-400 text-cyan-300 placeholder:text-slate-500"
                   />
                 </div>
 
                 <div className="space-y-1">
-                  <label className="block font-bold text-gray-700">{usrT.roleLabel}</label>
+                  <label className="block font-bold text-slate-300">{usrT.roleLabel}</label>
                   <select 
                     value={role}
                     onChange={(e: any) => setRole(e.target.value)}
-                    className="w-full px-3 py-2 border border-gray-200 rounded-lg text-xs font-bold cursor-pointer"
+                    className="w-full px-3 py-2.5 bg-slate-950 border border-slate-700 rounded-lg text-xs font-bold text-white cursor-pointer focus:outline-hidden focus:border-cyan-400"
                   >
-                    <option value="super_admin">{usrT.superAdminRole}</option>
-                    <option value="admin">{usrT.adminRole}</option>
-                    <option value="factory_manager">{usrT.factoryManagerRole}</option>
-                    <option value="bichuvchi">{usrT.bichuvchiRole}</option>
-                    <option value="tikuvchi">{usrT.tikuvchiRole}</option>
-                    <option value="printer">{usrT.printerRole}</option>
-                    <option value="omborchi">{usrT.omborchiRole}</option>
+                    <option value="super_admin" className="bg-slate-900 text-white">{usrT.superAdminRole}</option>
+                    <option value="admin" className="bg-slate-900 text-white">{usrT.adminRole}</option>
+                    <option value="factory_manager" className="bg-slate-900 text-white">{usrT.factoryManagerRole}</option>
+                    <option value="bichuvchi" className="bg-slate-900 text-white">{usrT.bichuvchiRole}</option>
+                    <option value="tikuvchi" className="bg-slate-900 text-white">{usrT.tikuvchiRole}</option>
+                    <option value="printer" className="bg-slate-900 text-white">{usrT.printerRole}</option>
+                    <option value="omborchi" className="bg-slate-900 text-white">{usrT.omborchiRole}</option>
                   </select>
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <label className="block font-bold text-gray-700">{usrT.phoneLabel}</label>
+                  <label className="block font-bold text-slate-300">{usrT.phoneLabel}</label>
                   <input 
                     type="text"
                     required
                     placeholder={usrT.phonePl}
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
-                    className="w-full px-3 py-2 border border-gray-200 rounded-lg text-xs focus:outline-hidden focus:border-indigo-500 font-semibold"
+                    className="w-full px-3 py-2.5 bg-slate-950 border border-slate-700 rounded-lg text-xs text-white placeholder:text-slate-500 focus:outline-hidden focus:border-cyan-400 font-semibold"
                   />
                 </div>
 
                 <div className="space-y-1">
-                  <label className="block font-bold text-gray-700">{usrT.pinLabel}</label>
+                  <label className="block font-bold text-slate-300">{usrT.pinLabel}</label>
                   <input 
                     type="text"
                     maxLength={4}
@@ -709,53 +709,53 @@ export default function UserManagementView({
                     placeholder={usrT.pinPl}
                     value={pin}
                     onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
-                    className="w-full px-3 py-2 border border-gray-200 rounded-lg text-xs font-mono tracking-widest font-black focus:outline-hidden focus:border-indigo-500 bg-slate-50"
+                    className="w-full px-3 py-2.5 bg-slate-950 border border-slate-700 rounded-lg text-xs text-amber-300 font-mono tracking-widest font-black placeholder:text-slate-500 focus:outline-hidden focus:border-cyan-400"
                   />
                 </div>
               </div>
 
               {/* Allowed Tabs Checkboxes */}
-              <div className="space-y-2 pt-2 border-t border-gray-100">
-                <div className="flex items-center justify-between">
-                  <label className="block font-black text-indigo-900 text-xs uppercase tracking-tight">
+              <div className="space-y-2 pt-2 border-t border-slate-800">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block font-black text-indigo-300 text-xs uppercase tracking-tight">
                     {usrT.allowedTabsLabel}
                   </label>
-                  <div className="flex gap-2 text-[10px]">
+                  <div className="flex gap-2 text-[10px] shrink-0">
                     <button 
                       type="button" 
                       onClick={handleSelectAllTabs}
-                      className="text-indigo-600 font-bold hover:underline cursor-pointer"
+                      className="text-cyan-400 font-bold hover:underline cursor-pointer"
                     >
                       {usrT.selectAll}
                     </button>
-                    <span className="text-gray-300">|</span>
+                    <span className="text-slate-600">|</span>
                     <button 
                       type="button" 
                       onClick={handleDeselectAllTabs}
-                      className="text-rose-600 font-bold hover:underline cursor-pointer"
+                      className="text-rose-400 font-bold hover:underline cursor-pointer"
                     >
                       {usrT.deselectAll}
                     </button>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 bg-slate-950 p-3 rounded-xl border border-slate-800">
                   {ALL_SYSTEM_TABS.map(tab => {
                     const isChecked = selectedTabs.includes(tab.id);
                     return (
                       <label 
                         key={tab.id}
                         onClick={() => handleToggleTab(tab.id)}
-                        className={`flex items-center p-2 rounded-lg border text-xs font-bold cursor-pointer transition-all select-none ${
+                        className={`flex items-center p-2.5 rounded-lg border text-xs font-bold cursor-pointer transition-all select-none ${
                           isChecked 
-                            ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs' 
-                            : 'bg-white text-gray-700 border-gray-200 hover:border-gray-300'
+                            ? 'bg-indigo-600 text-white border-indigo-400 shadow-xs' 
+                            : 'bg-slate-900 text-slate-300 border-slate-700/80 hover:border-slate-500 hover:text-white'
                         }`}
                       >
                         {isChecked ? (
                           <CheckSquare className="w-4 h-4 mr-2 text-white shrink-0" />
                         ) : (
-                          <Square className="w-4 h-4 mr-2 text-gray-400 shrink-0" />
+                          <Square className="w-4 h-4 mr-2 text-slate-500 shrink-0" />
                         )}
                         <span>{lang === 'uz' ? tab.nameUz : tab.nameRu}</span>
                       </label>
@@ -764,17 +764,17 @@ export default function UserManagementView({
                 </div>
               </div>
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-gray-100">
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
                 <button 
                   type="button" 
                   onClick={() => setIsAddOpen(false)}
-                  className="px-4 py-2 border border-gray-200 rounded-lg text-gray-600 font-bold cursor-pointer hover:bg-gray-50"
+                  className="px-4 py-2 bg-slate-800 border border-slate-700 rounded-lg text-slate-300 font-bold cursor-pointer hover:bg-slate-700 hover:text-white"
                 >
                   {t.cancel}
                 </button>
                 <button 
                   type="submit"
-                  className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg cursor-pointer shadow-md"
+                  className="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-lg cursor-pointer shadow-md"
                 >
                   {editingUser ? (lang === 'uz' ? "Saqlash" : "Сохранить") : t.add}
                 </button>

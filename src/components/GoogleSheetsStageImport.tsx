@@ -51,6 +51,7 @@ interface GoogleSheetsStageImportProps {
   onShowNotice?: (type: 'success' | 'error', text: string) => void;
   onSyncCompleted?: (report: AllStagesSyncReport) => void;
   onOpenWorkspaceSheets?: () => void;
+  saveTarget?: 'committed' | 'draft';
 }
 
 const STAGE_BADGE_COLORS: Record<ErpProductionStageKey, string> = {
@@ -90,6 +91,7 @@ export default function GoogleSheetsStageImport({
   onShowNotice,
   onSyncCompleted,
   onOpenWorkspaceSheets,
+  saveTarget = 'committed',
 }: GoogleSheetsStageImportProps) {
   const isUz = lang === 'uz';
 
@@ -421,6 +423,7 @@ export default function GoogleSheetsStageImport({
         mode: importMode,
         lang,
         onlyStages,
+        saveTarget,
       });
       setLastReport(report);
       setBindings(loadStageSheetBindings());
@@ -430,9 +433,13 @@ export default function GoogleSheetsStageImport({
       if (report.hasChanges) {
         notify(
           'success',
-          isUz
-            ? `Sinxronizatsiya yakunlandi: ${report.results.length} ta bosqich tekshirildi, +${report.totalCreated} yangi va ${report.totalUpdated} ta buyurtma yangilandi (jami ${report.totalRowsAfter} qator).`
-            : `Синхронизация завершена: проверено этапов ${report.results.length}, +${report.totalCreated} новых и ${report.totalUpdated} обновлено (всего строк: ${report.totalRowsAfter}).`
+          saveTarget === 'draft'
+            ? isUz
+              ? `Yuklab olindi (+${report.totalCreated} yangi, ~${report.totalUpdated} yangilandi). Bazaga yozish uchun «Saqlash» tugmasini bosing!`
+              : `Загружено в черновик (+${report.totalCreated} новых, ~${report.totalUpdated} обновлено). Нажмите «Сохранить» для записи в базу!`
+            : isUz
+              ? `Sinxronizatsiya yakunlandi: ${report.results.length} ta bosqich tekshirildi, +${report.totalCreated} yangi va ${report.totalUpdated} ta buyurtma yangilandi (jami ${report.totalRowsAfter} qator).`
+              : `Синхронизация завершена: проверено этапов ${report.results.length}, +${report.totalCreated} новых и ${report.totalUpdated} обновлено (всего строк: ${report.totalRowsAfter}).`
         );
       } else if (errorItems.length > 0) {
         notify(

@@ -25,6 +25,7 @@ import {
   OrderSizeMatrix,
   getPopulatedSizes
 } from '../lib/ordersSizeStore';
+import { getBoldPdfTableStyles } from '../lib/pdfTableTheme';
 
 interface RazdachaUpakovkaDiffTabProps {
   rows: FactoryLedgerRow[];
@@ -314,17 +315,17 @@ export default function RazdachaUpakovkaDiffTab({
       const fontName = await registerCyrillicFonts(doc);
 
       doc.setFont(fontName, 'bold');
-      doc.setFontSize(13);
+      doc.setFontSize(14);
       doc.setTextColor(15, 23, 42);
-      doc.text('ОТЧЕТ: РАЗНИЦА МЕЖДУ РАЗДАЧЕЙ И УПАКОВКОЙ (ШТ И %)', 12, 14);
+      doc.text('ОТЧЕТ: РАЗНИЦА МЕЖДУ РАЗДАЧЕЙ И УПАКОВКОЙ (ШТ И %)', 8, 14);
 
-      doc.setFont(fontName, 'normal');
-      doc.setFontSize(9);
-      doc.setTextColor(71, 85, 105);
+      doc.setFont(fontName, 'bold');
+      doc.setFontSize(9.5);
+      doc.setTextColor(30, 41, 59);
       doc.text(
         `Период: ${selectedMonth === 'all' ? 'Все месяцы' : selectedMonth}   |   Раздача: ${summary.distQty.toLocaleString()} шт   |   Упаковка: ${summary.packQty.toLocaleString()} шт   |   Разница: ${summary.pureDiff.toLocaleString()} шт (${summary.pureDiffPct.toFixed(1)}%)`,
-        12,
-        20
+        8,
+        20.5
       );
 
       const basePdfHead = [
@@ -389,16 +390,23 @@ export default function RazdachaUpakovkaDiffTab({
         ...pdfSizes.map(sz => String(sizeDiffTotals[sz] ?? 0))
       ]];
 
+      const diffTheme = getBoldPdfTableStyles(fontName, {
+        compact: true,
+        bodyFontSize: pdfSizes.length > 0 ? 7.8 : 8.8,
+        headFontSize: pdfSizes.length > 0 ? 8.1 : 9.0,
+        cellPadding: pdfSizes.length > 0 ? 1.4 : 1.8
+      });
       autoTable(doc, {
         startY: 24,
         head,
         body,
         foot,
         theme: 'grid',
-        styles: { font: fontName, fontSize: pdfSizes.length > 0 ? 6.2 : 7.5, cellPadding: 1.4, textColor: [15, 23, 42] },
-        headStyles: { fillColor: [254, 240, 138], textColor: [15, 23, 42], fontStyle: 'bold', halign: 'center' },
-        footStyles: { fillColor: [254, 240, 138], textColor: [15, 23, 42], fontStyle: 'bold' },
-        margin: { left: 10, right: 10 }
+        styles: diffTheme.styles,
+        headStyles: diffTheme.headStyles,
+        alternateRowStyles: diffTheme.alternateRowStyles,
+        footStyles: diffTheme.footStyles,
+        margin: { left: 6, right: 6 }
       });
 
       doc.save(`Разница_Раздача_Упаковка_${new Date().toISOString().split('T')[0]}.pdf`);

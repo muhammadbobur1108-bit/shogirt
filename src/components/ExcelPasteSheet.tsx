@@ -67,7 +67,7 @@ export default function ExcelPasteSheet({
   const [mergeExisting, setMergeExisting] = useState(true);
 
   // Параметры по умолчанию (если в скопированном фрагменте нет Заказа / Модели / Бренда / Месяца)
-  const [defMonth, setDefMonth] = useState<string>(defaultMonth || monthsList[0] || 'Сентябрь 2026');
+  const [defMonth, setDefMonth] = useState<string>(defaultMonth || '');
   const [defBrand, setDefBrand] = useState<string>('');
   const [defOrderNo, setDefOrderNo] = useState<string>('');
   const [defModel, setDefModel] = useState<string>('');
@@ -106,7 +106,7 @@ export default function ExcelPasteSheet({
   // Живое распознавание структуры Excel-листа при любом изменении
   const parsedResult: ParsedExcelGridResult = useMemo(() => {
     return parsePastedProductionGrid(sheetGrid, {
-      month: defMonth || monthsList[0] || 'Сентябрь 2026',
+      month: defMonth || '',
       brand: defBrand,
       orderNo: defOrderNo,
       model: defModel,
@@ -431,14 +431,14 @@ export default function ExcelPasteSheet({
         </div>
       </div>
 
-      {/* РЕАЛЬНЫЙ БЕЛЫЙ EXCEL-ЛИСТ С ЯЧЕЙКАМИ, ЗАГОЛОВКАМИ A..Z И СТРОКОЙ ФОРМУЛ */}
-      <div className="bg-white border border-slate-400 rounded-lg overflow-hidden shadow-xl text-slate-900">
+      {/* EXCEL-ЛИСТ В ТЁМНОЙ ТЕМЕ С ЯЧЕЙКАМИ, ЗАГОЛОВКАМИ A..Z И СТРОКОЙ ФОРМУЛ */}
+      <div className="bg-[#0a1326] border border-slate-700 rounded-lg overflow-hidden shadow-xl text-slate-100">
         {/* Строка адреса и формулы Excel */}
-        <div className="bg-[#f3f4f6] border-b border-slate-300 px-2 py-1 flex items-center gap-2 text-xs">
-          <div className="w-16 px-2 py-1 bg-white border border-slate-300 rounded font-mono font-bold text-center text-slate-800 shrink-0">
+        <div className="bg-[#0f172a] border-b border-slate-700 px-2 py-1.5 flex items-center gap-2 text-xs">
+          <div className="w-16 px-2 py-1 bg-slate-950 border border-slate-700 rounded font-mono font-bold text-center text-cyan-300 shrink-0">
             {activeCellLabel}
           </div>
-          <span className="font-serif italic font-bold text-slate-500 px-1 select-none">fx</span>
+          <span className="font-serif italic font-bold text-slate-400 px-1 select-none">fx</span>
           <input
             type="text"
             value={activeCellValue}
@@ -449,19 +449,19 @@ export default function ExcelPasteSheet({
                 ? 'Quyidagi istalgan katakni bosing (masalan A1) va Ctrl+V qiling...'
                 : 'Кликните любую ячейку таблицы ниже (например A1) и нажмите Ctrl+V...'
             }
-            className="flex-1 px-2.5 py-1 bg-white border border-slate-300 rounded font-sans text-xs text-slate-900 focus:border-[#107c41] focus:outline-none"
+            className="flex-1 px-2.5 py-1 bg-slate-950 border border-slate-700 rounded font-sans text-xs text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none"
           />
-          <span className="text-[11px] font-semibold text-slate-500 hidden md:inline shrink-0">
+          <span className="text-[11px] font-semibold text-slate-400 hidden md:inline shrink-0">
             {isUz ? 'Varaq o‘lchami:' : 'Размер листа:'} {rowCount} × {colCount}
           </span>
         </div>
 
         {/* Сетка Excel A1 */}
-        <div className="overflow-auto max-h-[380px] bg-white relative">
+        <div className="overflow-auto max-h-[380px] bg-[#0a1326] relative">
           <table className="border-collapse table-fixed select-none text-xs font-sans">
             <thead className="sticky top-0 z-20">
               <tr>
-                <th className="w-10 min-w-[40px] bg-[#f3f4f6] border-r border-b border-slate-300 text-slate-500 font-bold text-[11px] sticky left-0 z-30">
+                <th className="w-10 min-w-[40px] bg-[#0f172a] border-r border-b border-slate-700 text-slate-400 font-bold text-[11px] sticky left-0 z-30">
                   ◢
                 </th>
                 {Array.from({ length: colCount }, (_, cIdx) => {
@@ -469,10 +469,10 @@ export default function ExcelPasteSheet({
                   return (
                     <th
                       key={cIdx}
-                      className={`min-w-[84px] w-[84px] py-1 border-r border-b border-slate-300 font-bold text-[11px] text-center ${
+                      className={`min-w-[84px] w-[84px] py-1 border-r border-b border-slate-700 font-bold text-[11px] text-center ${
                         isActiveCol
-                          ? 'bg-[#d1fae5] text-[#065f46] border-b-2 border-b-[#107c41]'
-                          : 'bg-[#f3f4f6] text-slate-600'
+                          ? 'bg-emerald-950/90 text-emerald-300 border-b-2 border-b-emerald-400'
+                          : 'bg-[#0f172a] text-slate-400'
                       }`}
                     >
                       {getColLetter(cIdx)}
@@ -485,12 +485,12 @@ export default function ExcelPasteSheet({
               {sheetGrid.map((row, rIdx) => {
                 const isActiveRow = activeCell.r === rIdx;
                 return (
-                  <tr key={rIdx} className="h-[24px]">
+                  <tr key={rIdx} className="h-[26px]">
                     <td
-                      className={`w-10 min-w-[40px] border-r border-b border-slate-300 text-center text-[11px] font-semibold sticky left-0 z-10 ${
+                      className={`w-10 min-w-[40px] border-r border-b border-slate-700 text-center text-[11px] font-semibold sticky left-0 z-10 ${
                         isActiveRow
-                          ? 'bg-[#d1fae5] text-[#065f46] font-bold border-r-2 border-r-[#107c41]'
-                          : 'bg-[#f3f4f6] text-slate-500'
+                          ? 'bg-emerald-950/90 text-emerald-300 font-bold border-r-2 border-r-emerald-400'
+                          : 'bg-[#0f172a] text-slate-400'
                       }`}
                     >
                       {rIdx + 1}
@@ -500,8 +500,8 @@ export default function ExcelPasteSheet({
                       return (
                         <td
                           key={cIdx}
-                          className={`p-0 border-r border-b border-[#d1d5db] relative ${
-                            isSel ? 'outline-2 outline-[#107c41] -outline-offset-2 z-10 bg-emerald-50/40' : ''
+                          className={`p-0 border-r border-b border-slate-800 relative ${
+                            isSel ? 'outline-2 outline-emerald-400 -outline-offset-2 z-10 bg-emerald-950/40' : 'bg-[#0b1529]'
                           }`}
                         >
                           <input
@@ -513,7 +513,7 @@ export default function ExcelPasteSheet({
                             onChange={e => updateCell(rIdx, cIdx, e.target.value)}
                             onKeyDown={e => handleCellKeyDown(e, rIdx, cIdx)}
                             onPaste={e => handleSheetPaste(e, rIdx, cIdx)}
-                            className="w-full h-[24px] px-1.5 text-xs text-slate-900 bg-transparent focus:outline-none font-sans truncate"
+                            className="w-full h-[26px] px-1.5 text-xs text-slate-100 bg-transparent focus:outline-none font-sans truncate"
                           />
                         </td>
                       );

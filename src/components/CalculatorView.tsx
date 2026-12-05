@@ -871,20 +871,20 @@ export default function CalculatorView({ inventory, orders, lang }: CalculatorVi
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 animate-fade-in" id="material-calculator-panel">
           
           {/* CALCULATOR INPUT FORM */}
-          <div className="bg-white p-6 rounded-xl border border-gray-150 shadow-xs flex flex-col justify-between" id="material-calculator-section">
+          <div className="bg-slate-900/90 p-6 rounded-2xl border border-slate-700/80 shadow-xl flex flex-col justify-between text-slate-100" id="material-calculator-section">
             <div>
-              <div className="flex items-center space-x-2.5 pb-4 border-b border-gray-100">
-                <Calculator className="w-5 h-5 text-indigo-600" />
+              <div className="flex items-center space-x-2.5 pb-4 border-b border-slate-800">
+                <Calculator className="w-5 h-5 text-indigo-400" />
                 <div>
-                  <h3 className="font-extrabold text-gray-900 text-sm uppercase tracking-tight">{calcT.title}</h3>
-                  <p className="text-xs text-gray-500 mt-1">{calcT.sub}</p>
+                  <h3 className="font-extrabold text-white text-sm uppercase tracking-tight">{calcT.title}</h3>
+                  <p className="text-xs text-slate-400 mt-1">{calcT.sub}</p>
                 </div>
               </div>
 
               <div className="space-y-4 mt-5">
                 {/* 1. Select Preset */}
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">{t.selectProduct}</label>
+                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t.selectProduct}</label>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                     {PRESETS.map((p, idx) => (
                       <button
@@ -893,8 +893,8 @@ export default function CalculatorView({ inventory, orders, lang }: CalculatorVi
                         onClick={() => handlePresetChange(idx)}
                         className={`p-2.5 rounded-lg border text-xs font-semibold text-center transition-all cursor-pointer ${
                           selectedPresetIndex === idx && !isCustomWeight
-                            ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                            : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
+                            ? 'bg-indigo-600 text-white border-indigo-400 shadow-xs'
+                            : 'bg-slate-950 text-slate-300 border-slate-700 hover:bg-slate-800'
                         }`}
                       >
                         {p.name.split(' (')[0]}
@@ -908,8 +908,8 @@ export default function CalculatorView({ inventory, orders, lang }: CalculatorVi
                       }}
                       className={`p-2.5 rounded-lg border text-xs font-semibold text-center transition-all cursor-pointer ${
                         isCustomWeight
-                          ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                          : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
+                          ? 'bg-indigo-600 text-white border-indigo-400 shadow-xs'
+                          : 'bg-slate-950 text-slate-300 border-slate-700 hover:bg-slate-800'
                       }`}
                     >
                       {calcT.customOption}
@@ -920,7 +920,7 @@ export default function CalculatorView({ inventory, orders, lang }: CalculatorVi
                 {/* 2. Numeric inputs */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="space-y-1">
-                    <label className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">{calcT.piecesCount} *</label>
+                    <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{calcT.piecesCount} *</label>
                     <input 
                       type="number"
                       min="1"
@@ -929,12 +929,12 @@ export default function CalculatorView({ inventory, orders, lang }: CalculatorVi
                         setPiecesCount(parseInt(e.target.value) || 0);
                         setShowStockCheck(false);
                       }}
-                      className="w-full px-3 py-2 text-xs border border-gray-200 rounded-lg focus:outline-hidden focus:border-indigo-500 font-bold"
+                      className="w-full px-3 py-2 text-xs bg-slate-950 text-white border border-slate-700 rounded-lg focus:outline-hidden focus:border-cyan-400 font-bold tabular-nums"
                     />
                   </div>
 
                   <div className="space-y-1">
-                    <label className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">{calcT.singleWeight}</label>
+                    <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{calcT.singleWeight}</label>
                     <input 
                       type="number"
                       step="0.01"
@@ -945,19 +945,19 @@ export default function CalculatorView({ inventory, orders, lang }: CalculatorVi
                         setCustomWeight(parseFloat(e.target.value) || 0);
                         setShowStockCheck(false);
                       }}
-                      className="w-full px-3 py-2 text-xs border border-gray-200 rounded-lg focus:outline-hidden focus:border-indigo-500 font-bold disabled:bg-gray-100 disabled:text-gray-500"
+                      className="w-full px-3 py-2 text-xs bg-slate-950 text-white border border-slate-700 rounded-lg focus:outline-hidden focus:border-cyan-400 font-bold tabular-nums disabled:bg-slate-900 disabled:text-slate-500"
                     />
                   </div>
 
                   <div className="space-y-1">
-                    <label className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">{calcT.cuttingWastage}</label>
+                    <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{calcT.cuttingWastage}</label>
                     <select 
                       value={wastagePercent}
                       onChange={(e) => {
                         setWastagePercent(parseInt(e.target.value) || 0);
                         setShowStockCheck(false);
                       }}
-                      className="w-full px-3 py-2 text-xs border border-gray-200 rounded-lg focus:outline-hidden focus:border-indigo-500 cursor-pointer"
+                      className="w-full px-3 py-2 text-xs bg-slate-950 text-white border border-slate-700 rounded-lg focus:outline-hidden focus:border-cyan-400 cursor-pointer"
                     >
                       <option value={5}>{calcT.wastageOption1}</option>
                       <option value={8}>{calcT.wastageOption2}</option>
@@ -969,26 +969,26 @@ export default function CalculatorView({ inventory, orders, lang }: CalculatorVi
                 </div>
 
                 {/* 3. Output estimation cards */}
-                <div className="bg-slate-50 p-4 rounded-xl border border-gray-200 space-y-3 mt-4" id="calculator-results-panel">
-                  <h4 className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">{calcT.estimatedMaterials}</h4>
+                <div className="bg-slate-950/90 p-4 rounded-xl border border-slate-800 space-y-3 mt-4" id="calculator-results-panel">
+                  <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{calcT.estimatedMaterials}</h4>
                   <div className="grid grid-cols-2 gap-3">
-                    <div className="bg-white p-3 rounded-lg border border-gray-100 shadow-xs">
-                      <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">{calcT.totalFabric}</p>
-                      <h3 className="text-xl font-black text-indigo-700 mt-1">{totalFabricRequired.toFixed(1)} {t.kg}</h3>
-                      <span className="text-[9px] text-gray-400 font-medium">Brak/Wastage: {wastageWeight.toFixed(1)} {t.kg} ({wastagePercent}%)</span>
+                    <div className="bg-slate-900 p-3 rounded-lg border border-slate-800 shadow-xs">
+                      <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{calcT.totalFabric}</p>
+                      <h3 className="text-xl font-black text-indigo-400 mt-1 tabular-nums">{totalFabricRequired.toFixed(1)} {t.kg}</h3>
+                      <span className="text-[10px] text-slate-400 font-medium">Brak/Wastage: {wastageWeight.toFixed(1)} {t.kg} ({wastagePercent}%)</span>
                     </div>
 
-                    <div className="bg-white p-3 rounded-lg border border-gray-100 shadow-xs">
-                      <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">{calcT.estimatedYarn}</p>
-                      <h3 className="text-xl font-black text-emerald-700 mt-1">{estimatedYarnNeeded.toFixed(1)} {t.kg}</h3>
-                      <span className="text-[9px] text-gray-400 font-medium">{calcT.yarnDetail}</span>
+                    <div className="bg-slate-900 p-3 rounded-lg border border-slate-800 shadow-xs">
+                      <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{calcT.estimatedYarn}</p>
+                      <h3 className="text-xl font-black text-emerald-400 mt-1 tabular-nums">{estimatedYarnNeeded.toFixed(1)} {t.kg}</h3>
+                      <span className="text-[10px] text-slate-400 font-medium">{calcT.yarnDetail}</span>
                     </div>
                   </div>
 
                   {activePreset.collarRibana && (
-                    <div className="bg-amber-50/50 p-2.5 rounded-lg border border-amber-200/50 text-[11px] text-amber-800 flex flex-col sm:flex-row sm:justify-between gap-1">
+                    <div className="bg-amber-950/40 p-2.5 rounded-lg border border-amber-500/30 text-[11px] text-amber-200 flex flex-col sm:flex-row sm:justify-between gap-1">
                       <span>{calcT.ribanaOffer}</span>
-                      <strong className="text-amber-950">{ribanaRequired.toFixed(1)} kg ribana + {(mainFabricRequired).toFixed(1)} kg {lang === 'uz' ? activePreset.fabric : activePreset.fabricRu}</strong>
+                      <strong className="text-amber-300">{ribanaRequired.toFixed(1)} kg ribana + {(mainFabricRequired).toFixed(1)} kg {lang === 'uz' ? activePreset.fabric : activePreset.fabricRu}</strong>
                     </div>
                   )}
                 </div>
@@ -996,28 +996,28 @@ export default function CalculatorView({ inventory, orders, lang }: CalculatorVi
             </div>
 
             {/* 4. Inventory comparison section */}
-            <div className="mt-6 pt-4 border-t border-gray-150">
+            <div className="mt-6 pt-4 border-t border-slate-800">
               {!showStockCheck ? (
                 <button
                   onClick={performStockCheck}
-                  className="w-full py-2.5 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-xs font-bold text-indigo-700 rounded-lg flex items-center justify-center transition-all cursor-pointer"
+                  className="w-full py-2.5 bg-indigo-600/20 hover:bg-indigo-600/35 border border-indigo-500/40 text-xs font-bold text-indigo-300 rounded-lg flex items-center justify-center transition-all cursor-pointer"
                 >
                   {calcT.compareStock}
                 </button>
               ) : (
-                <div className="space-y-3 bg-indigo-50/30 p-4 rounded-xl border border-indigo-100 animate-fade-in" id="stock-check-result">
+                <div className="space-y-3 bg-slate-950 p-4 rounded-xl border border-indigo-500/30 animate-fade-in" id="stock-check-result">
                   <div className="flex items-center justify-between">
-                    <h4 className="text-[10px] font-bold text-indigo-950 uppercase tracking-wider flex items-center">
-                      <Package className="w-4 h-4 mr-1 text-indigo-600" /> {calcT.stockAnalysis}
+                    <h4 className="text-[10px] font-bold text-indigo-300 uppercase tracking-wider flex items-center">
+                      <Package className="w-4 h-4 mr-1 text-indigo-400" /> {calcT.stockAnalysis}
                     </h4>
-                    <button onClick={() => setShowStockCheck(false)} className="text-[10px] text-indigo-600 font-bold hover:underline cursor-pointer">{calcT.closeBtn}</button>
+                    <button onClick={() => setShowStockCheck(false)} className="text-[10px] text-cyan-400 font-bold hover:underline cursor-pointer">{calcT.closeBtn}</button>
                   </div>
 
                   {(() => {
                     const stockMatches = findMatchingProductStock();
                     if (stockMatches.length === 0) {
                       return (
-                        <div className="text-xs text-rose-700 flex items-start gap-1.5 p-2.5 bg-rose-50 rounded-lg border border-rose-200">
+                        <div className="text-xs text-rose-300 flex items-start gap-1.5 p-2.5 bg-rose-950/50 rounded-lg border border-rose-500/30">
                           <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                           <span>{lang === 'uz' ? 'Omborda ushbu toifadagi tayyor mahsulotlar topilmadi!' : 'На складе не найдены готовые изделия данной категории!'}</span>
                         </div>
@@ -1030,21 +1030,21 @@ export default function CalculatorView({ inventory, orders, lang }: CalculatorVi
                           const shortage = piecesCount - stockItem.quantity;
                           const hasEnough = shortage <= 0;
                           return (
-                            <div key={stockItem.id} className="text-xs bg-white p-3 rounded-lg border border-gray-150 flex items-center justify-between shadow-xs">
+                            <div key={stockItem.id} className="text-xs bg-slate-900 p-3 rounded-lg border border-slate-800 flex items-center justify-between shadow-xs">
                               <div className="space-y-0.5">
-                                <span className="font-bold text-gray-800">{stockItem.name}</span>
-                                <p className="text-[10px] text-gray-400">
+                                <span className="font-bold text-white">{stockItem.name}</span>
+                                <p className="text-[10px] text-slate-400">
                                   {lang === 'uz' ? 'Kerak:' : 'Нужно:'} {piecesCount} {t.pcs || 'dona'} | {lang === 'uz' ? 'Omborda mavjud:' : 'На складе:'} {stockItem.quantity} {t.pcs || 'dona'}
                                 </p>
                               </div>
                                
                               <div>
                                 {hasEnough ? (
-                                  <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 border border-emerald-200 px-2.5 py-1 rounded-md flex items-center">
+                                  <span className="text-[10px] font-bold text-emerald-300 bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 rounded-md flex items-center">
                                     <CheckCircle2 className="w-3.5 h-3.5 mr-1" /> {calcT.stockEnough}
                                   </span>
                                 ) : (
-                                  <span className="text-[10px] font-bold text-rose-800 bg-rose-100 border border-rose-200 px-2.5 py-1 rounded-md flex items-center">
+                                  <span className="text-[10px] font-bold text-rose-300 bg-rose-500/15 border border-rose-500/30 px-2.5 py-1 rounded-md flex items-center">
                                     <AlertTriangle className="w-3.5 h-3.5 mr-1" /> {calcT.stockShortage} {Math.abs(shortage)} {t.pcs || 'dona'}
                                   </span>
                                 )}

@@ -8,6 +8,7 @@ import {
   detectSizePresetForRow,
   recalcLedgerRowFromMatrix
 } from './ordersSizeStore';
+import { formatMonthLabel } from './monthFormatter';
 
 export type DetectedExcelLayout =
   | 'matrix_stages_block'
@@ -765,7 +766,7 @@ export function parsePastedProductionGrid(
       }
 
       if (rawBrand) carryBrand = rawBrand;
-      if (rawMonth) carryMonth = rawMonth;
+      if (rawMonth) carryMonth = formatMonthLabel(rawMonth);
 
       // Parse numeric values for each size column
       let anySizeNumeric = false;
@@ -1004,7 +1005,7 @@ export function parsePastedProductionGrid(
         items.push(
           finalizeItem({
             key: `flat|${i}|${ord}|${mod}|${col}`,
-            month: colMonth !== -1 && row[colMonth] ? row[colMonth] : defaults.month,
+            month: colMonth !== -1 && row[colMonth] ? formatMonthLabel(row[colMonth]) : formatMonthLabel(defaults.month),
             brand: colBrand !== -1 && row[colBrand] ? row[colBrand] : defaults.brand,
             orderNo: ord || effectiveDefaultOrder,
             model: mod || effectiveDefaultModel,
@@ -1099,7 +1100,7 @@ export function buildLedgerEntryFromParsedItem(
     qtyShipped: item.qtyShipped,
     qtyStock: 0,
     percent: 0,
-    month: item.month,
+    month: formatMonthLabel(item.month) || item.month,
     notes: item.notes
   };
 

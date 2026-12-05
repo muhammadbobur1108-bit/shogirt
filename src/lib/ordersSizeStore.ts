@@ -138,8 +138,13 @@ export const STORAGE_MATRICES_KEY = 'tex_erp_order_size_matrices';
 export const STORAGE_MONTHS_KEY = 'tex_erp_factory_months';
 export const STORAGE_BRANDS_KEY = 'tex_erp_factory_brands';
 export const STORAGE_IMAGES_KEY = 'tex_erp_model_images';
+export const STORAGE_DRAFT_ROWS_KEY = 'tex_erp_orders_draft_rows_v1';
+export const STORAGE_DRAFT_MATRICES_KEY = 'tex_erp_orders_draft_matrices_v1';
+export const STORAGE_DRAFT_SESSION_KEY = 'tex_erp_orders_draft_session_v1';
+export const STORAGE_DRAFT_DIRTY_KEY = 'tex_erp_orders_draft_dirty_v1';
 export const DEMO_WIPED_FLAG_KEY = 'tex_erp_orders_demo_wiped_v2';
 export const TEX_ORDERS_UPDATED_EVENT = 'tex-erp-orders-updated';
+export const TEX_ORDERS_DRAFT_UPDATED_EVENT = 'tex-erp-orders-draft-updated';
 
 // Нулевые демо-данные (раздел Заказы полностью очищен)
 export const INITIAL_FACTORY_DATA: FactoryLedgerRow[] = [];
@@ -296,7 +301,7 @@ export function loadOrdersAndMatrices(): {
           brand: r.brand || '',
           colorCode: r.colorCode || '',
           rost: r.rost || '',
-          month: r.month || DEFAULT_MONTHS[0],
+          month: r.month || '',
           notes: r.notes || ''
         },
         normalizedMatrices[r.id]
@@ -307,6 +312,101 @@ export function loadOrdersAndMatrices(): {
   } catch (e) {
     console.warn('Error loading order size store:', e);
     return { rows: [], matrices: {} };
+  }
+}
+
+export function loadOrdersDraft(): {
+  hasDraft: boolean;
+  rows: FactoryLedgerRow[];
+  matrices: Record<string, OrderSizeMatrix>;
+  sessionIds: string[];
+  dirty: boolean;
+} {
+  try {
+    if (typeof localStorage === 'undefined') {
+      return { hasDraft: false, rows: [], matrices: {}, sessionIds: [], dirty: false };
+    }
+    const rawRowsStr = localStorage.getItem(STORAGE_DRAFT_ROWS_KEY);
+    const rawMatricesStr = localStorage.getItem(STORAGE_DRAFT_MATRICES_KEY);
+    const rawSessionStr = localStorage.getItem(STORAGE_DRAFT_SESSION_KEY);
+    const dirty = localStorage.getItem(STORAGE_DRAFT_DIRTY_KEY) === 'true';
+
+    if (!rawRowsStr && !rawMatricesStr && !dirty) {
+      return { hasDraft: false, rows: [], matrices: {}, sessionIds: [], dirty: false };
+    }
+
+    let rows: FactoryLedgerRow[] = rawRowsStr ? JSON.parse(rawRowsStr) : [];
+    let matrices: Record<string, OrderSizeMatrix> = rawMatricesStr ? JSON.parse(rawMatricesStr) : {};
+    let sessionIds: string[] = rawSessionStr ? JSON.parse(rawSessionStr) : [];
+
+    if (!Array.isArray(rows)) rows = [];
+    if (!matrices || typeof matrices !== 'object') matrices = {};
+    if (!Array.isArray(sessionIds)) sessionIds = [];
+
+    const normalizedMatrices: Record<string, OrderSizeMatrix> = {};
+    Object.entries(matrices).forEach(([k, m]) => {
+      if (!m || !Array.isArray(m.sizes)) return;
+      normalizedMatrices[k] = {
+        ...m,
+        presetId: normalizePresetId(m.presetId)
+      };
+    });
+
+    const syncedRows = rows.map(r =>
+      recalcLedgerRowFromMatrix(
+        {
+          ...r,
+          brand: r.brand || '',
+          colorCode: r.colorCode || '',
+          rost: r.rost || '',
+          month: r.month || '',
+          notes: r.notes || ''
+        },
+        normalizedMatrices[r.id]
+      )
+    );
+
+    return {
+      hasDraft: true,
+      rows: syncedRows,
+      matrices: normalizedMatrices,
+      sessionIds: sessionIds.map(String).filter(Boolean),
+      dirty
+    };
+  } catch (e) {
+    console.warn('Error loading order draft store:', e);
+    return { hasDraft: false, rows: [], matrices: {}, sessionIds: [], dirty: false };
+  }
+}
+
+export function saveOrdersDraft(
+  rows: FactoryLedgerRow[],
+  matrices: Record<string, OrderSizeMatrix>,
+  sessionIds?: string[],
+  dirty = true
+): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(STORAGE_DRAFT_ROWS_KEY, JSON.stringify(rows));
+    localStorage.setItem(STORAGE_DRAFT_MATRICES_KEY, JSON.stringify(matrices));
+    if (sessionIds !== undefined) {
+      localStorage.setItem(STORAGE_DRAFT_SESSION_KEY, JSON.stringify(sessionIds));
+    }
+    localStorage.setItem(STORAGE_DRAFT_DIRTY_KEY, dirty ? 'true' : 'false');
+  } catch (e) {
+    console.warn('Error saving order draft store:', e);
+  }
+}
+
+export function clearOrdersDraft(): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.removeItem(STORAGE_DRAFT_ROWS_KEY);
+    localStorage.removeItem(STORAGE_DRAFT_MATRICES_KEY);
+    localStorage.removeItem(STORAGE_DRAFT_SESSION_KEY);
+    localStorage.removeItem(STORAGE_DRAFT_DIRTY_KEY);
+  } catch (e) {
+    console.warn('Error clearing order draft store:', e);
   }
 }
 
@@ -361,7 +461,7 @@ export function ledgerRowsToAppOrders(
       mosCode: row.orderNo,
       modelCode: row.model,
       brandName: row.brand || row.orderNo,
-      customerName: row.month || DEFAULT_MONTHS[0],
+      customerName: row.month || '',
       customerPhone: '',
       productType: row.rost ? `${row.model} (рост ${row.rost})` : row.model,
       fabricType: row.notes || '—',

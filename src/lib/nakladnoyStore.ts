@@ -2,6 +2,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { FactoryLedgerRow, OrderSizeMatrix } from './ordersSizeStore';
 import { PrintPreviewPayload, escapeHtml } from './printBridge';
+import { getBoldPdfTableStyles } from './pdfTableTheme';
 import { enqueueOfflineChange } from './offlineSyncQueue';
 
 export interface PackingListRow {
@@ -869,6 +870,7 @@ export async function exportMultiOrderWaybillPdf(options: {
       ...(grp.showWeight ? [grp.totalGrossWeightKg.toFixed(1)] : [])
     ];
 
+    const waybillTheme = getBoldPdfTableStyles(fontName, { bodyFontSize: 9.5, headFontSize: 9.8, cellPadding: 2.1, headBg: [15, 23, 42] });
     autoTable(doc, {
       startY: 21,
       head: [headCols],
@@ -876,20 +878,9 @@ export async function exportMultiOrderWaybillPdf(options: {
       theme: 'grid',
       showHead: 'everyPage',
       margin: { left: 10, right: 10, bottom: 18 },
-      styles: {
-        font: fontName,
-        fontSize: 8.5,
-        textColor: [15, 23, 42],
-        lineColor: [51, 65, 85],
-        lineWidth: 0.25,
-        cellPadding: 1.8
-      },
-      headStyles: {
-        fillColor: [31, 94, 156],
-        textColor: [255, 255, 255],
-        fontStyle: 'bold',
-        halign: 'center'
-      },
+      styles: waybillTheme.styles,
+      headStyles: waybillTheme.headStyles,
+      alternateRowStyles: waybillTheme.alternateRowStyles,
       columnStyles: {
         0: { halign: 'center', cellWidth: 11 },
         1: { halign: 'center', cellWidth: 15 },
@@ -899,7 +890,7 @@ export async function exportMultiOrderWaybillPdf(options: {
       },
       didParseCell: hookData => {
         if (hookData.section === 'body' && hookData.row.index === bodyRows.length) {
-          hookData.cell.styles.fillColor = [241, 245, 249];
+          hookData.cell.styles.fillColor = [254, 240, 138];
           hookData.cell.styles.fontStyle = 'bold';
         }
       }
