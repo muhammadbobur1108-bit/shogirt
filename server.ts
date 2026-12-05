@@ -1641,6 +1641,185 @@ app.get("/api/supabase/status", requireAuth, async (_req, res) => {
   });
 });
 
+function isSupabaseMissingRelationOrFn(err: any): boolean {
+  if (!err) return false;
+  const code = String(err.code || "");
+  const msg = String(err.message || "");
+  return (
+    code === "42P01" ||
+    code === "PGRST205" ||
+    code === "42883" ||
+    code === "PGRST202" ||
+    msg.includes("does not exist") ||
+    msg.includes("Could not find the table") ||
+    msg.includes("Could not find the function")
+  );
+}
+
+app.get("/api/supabase/storage", requireAuth, async (_req, res) => {
+  try {
+    const supabase = await getSupabase();
+    const mirror = readServerSyncMirror();
+    const envLimit = Number(process.env.SUPABASE_DB_LIMIT_MB);
+    const planLimitMb = Number.isFinite(envLimit) && envLimit > 0 ? Math.round(envLimit) : 500;
+
+    const mirrorSnapshotBytes = mirror.snapshot
+      ? Buffer.byteLength(JSON.stringify(mirror.snapshot), "utf8")
+      : 0;
+    let mirrorTotalBytes = Buffer.byteLength(JSON.stringify(mirror), "utf8");
+    try {
+      if (fs.existsSync(SERVER_SYNC_MIRROR_PATH)) {
+        const stat = fs.statSync(SERVER_SYNC_MIRROR_PATH);
+        if (stat.size > mirrorTotalBytes) {
+          mirrorTotalBytes = stat.size;
+        }
+      }
+    } catch {
+      // ignore fs stat errors
+    }
+
+    let supabaseTableMissing = false;
+    let supabaseRpcAvailable = false;
+    let exactPostgresBytes: number | null = null;
+    let exactSnapshotsRelationBytes: number | null = null;
+    let exactQueueRelationBytes: number | null = null;
+    let snapshotsBytes = 0;
+    let snapshotsCount = 0;
+    let queueBytes = 0;
+    let queueCount = 0;
+    let updatedAt: string | null = null;
+    let updatedBy: string | null = null;
+
+    if (supabase) {
+      try {
+        const { data: rpcRaw, error: rpcErr } = await supabase.rpc("get_erp_storage_stats");
+        if (!rpcErr && rpcRaw) {
+          const row = Array.isArray(rpcRaw) ? rpcRaw[0] : rpcRaw;
+          if (row && typeof row === "object") {
+            const dbBytes = Number((row as any).db_size_bytes);
+            const snapRelBytes = Number((row as any).snapshots_bytes);
+            const qRelBytes = Number((row as any).queue_bytes);
+            if (Number.isFinite(dbBytes) && dbBytes >= 0) {
+              exactPostgresBytes = dbBytes;
+              supabaseRpcAvailable = true;
+            }
+            if (Number.isFinite(snapRelBytes) && snapRelBytes >= 0) {
+              exactSnapshotsRelationBytes = snapRelBytes;
+            }
+            if (Number.isFinite(qRelBytes) && qRelBytes >= 0) {
+              exactQueueRelationBytes = qRelBytes;
+            }
+          }
+        } else if (rpcErr && !isSupabaseMissingRelationOrFn(rpcErr)) {
+          console.warn("Supabase get_erp_storage_stats rpc warning:", rpcErr.message || rpcErr);
+        }
+      } catch {
+        // Optional RPC may not exist yet
+      }
+
+      try {
+        const { data: snapRows, error: snapErr } = await supabase
+          .from("erp_sync_snapshots")
+          .select("id, payload, updated_at, updated_by, app_version");
+
+        if (snapErr) {
+          if (isSupabaseMissingRelationOrFn(snapErr)) {
+            supabaseTableMissing = true;
+          } else {
+            throw snapErr;
+          }
+        } else if (Array.isArray(snapRows)) {
+          snapshotsCount = snapRows.length;
+          for (const row of snapRows) {
+            snapshotsBytes += Buffer.byteLength(JSON.stringify(row), "utf8");
+          }
+          const mainRow =
+            snapRows.find((r: any) => r?.id === "main_factory_state") || snapRows[0];
+          if (mainRow) {
+            updatedAt = mainRow.updated_at || null;
+            updatedBy = mainRow.updated_by || null;
+          }
+        }
+
+        if (!supabaseTableMissing) {
+          const { data: queueRows, error: qErr } = await supabase
+            .from("erp_sync_queue")
+            .select("id, entity_type, action, summary, payload, synced_by, created_at, synced_at");
+
+          if (qErr) {
+            if (isSupabaseMissingRelationOrFn(qErr)) {
+              supabaseTableMissing = true;
+            } else {
+              console.warn("Supabase erp_sync_queue storage warning:", qErr.message || qErr);
+            }
+          } else if (Array.isArray(queueRows)) {
+            queueCount = queueRows.length;
+            for (const row of queueRows) {
+              queueBytes += Buffer.byteLength(JSON.stringify(row), "utf8");
+            }
+          }
+        }
+      } catch (sbErr: any) {
+        return res.status(502).json({
+          success: false,
+          error: "Supabase xotira ma'lumotlarini o'qishda xatolik: " + (sbErr?.message || "Noma'lum xato"),
+        });
+      }
+    }
+
+    const erpTablesBytes =
+      (exactSnapshotsRelationBytes ?? snapshotsBytes) + (exactQueueRelationBytes ?? queueBytes);
+    const totalDbBytes =
+      exactPostgresBytes !== null
+        ? exactPostgresBytes
+        : supabase && !supabaseTableMissing
+        ? snapshotsBytes + queueBytes
+        : 0;
+
+    const mode = !supabase
+      ? "local_server_mirror"
+      : supabaseTableMissing
+      ? "supabase_schema_pending"
+      : "supabase";
+
+    return res.json({
+      success: true,
+      configured: Boolean(supabase),
+      mode,
+      supabaseTableMissing,
+      supabaseRpcAvailable,
+      planLimitMb,
+      cloud: {
+        totalDbBytes,
+        erpTablesBytes,
+        exactPostgresBytes,
+        snapshotsBytes: exactSnapshotsRelationBytes ?? snapshotsBytes,
+        snapshotsPayloadBytes: snapshotsBytes,
+        snapshotsCount,
+        queueBytes: exactQueueRelationBytes ?? queueBytes,
+        queuePayloadBytes: queueBytes,
+        queueCount,
+        updatedAt,
+        updatedBy,
+      },
+      mirror: {
+        bytes: mirrorTotalBytes,
+        snapshotBytes: mirrorSnapshotBytes,
+        updatedAt: mirror.updatedAt,
+        updatedBy: mirror.updatedBy,
+        syncedQueueTotal: mirror.syncedQueueTotal,
+      },
+      checkedAt: new Date().toISOString(),
+    });
+  } catch (err: any) {
+    console.error("API /api/supabase/storage error:", err);
+    return res.status(500).json({
+      success: false,
+      error: "Xotira holatini tekshirishda xatolik: " + err.message,
+    });
+  }
+});
+
 function hasMeaningfulErpSnapshot(snap: unknown): boolean {
   if (!snap || typeof snap !== "object") return false;
   const s = snap as Record<string, unknown>;
